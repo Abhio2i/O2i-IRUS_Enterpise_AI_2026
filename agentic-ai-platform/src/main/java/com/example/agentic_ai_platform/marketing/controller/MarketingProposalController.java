@@ -75,6 +75,7 @@ public class MarketingProposalController {
             @NotEmpty List<@NotBlank String> services,
             @NotNull @DecimalMin("0.01") BigDecimal budget,
             @NotBlank @Size(max=160) String timeline,
+            @Size(max=160) String platform,
             Map<String, Object> content
     ) {}
 
@@ -196,18 +197,25 @@ public class MarketingProposalController {
             String services = json.writeValueAsString(in.services());
             String content;
             if (in.content() != null && !in.content().isEmpty()) {
-                content = json.writeValueAsString(in.content());
+                Map<String, Object> contentMap = new LinkedHashMap<>(in.content());
+                if (in.platform() != null && !in.platform().isBlank()) {
+                    contentMap.put("platform", in.platform().trim());
+                }
+                content = json.writeValueAsString(contentMap);
             } else {
-                content = json.writeValueAsString(Map.of(
-                        "executiveSummary", in.clientCompany() + " Enterprise Solution Proposal",
-                        "challenges", in.useCase(),
-                        "solutionArchitecture", "Modular Agentic AI Platform",
-                        "scopeOfWork", in.services(),
-                        "milestones", List.of(),
-                        "pricingBreakdown", List.of(Map.of("item", "Platform Integration", "amount", in.budget())),
-                        "roiEstimate", "Calculated post-pilot validation",
-                        "commercialTerms", "Valid for 30 days"
-                ));
+                Map<String, Object> contentMap = new LinkedHashMap<>();
+                contentMap.put("executiveSummary", in.clientCompany() + " Enterprise Solution Proposal");
+                contentMap.put("challenges", in.useCase());
+                contentMap.put("solutionArchitecture", "Modular Agentic AI Platform");
+                contentMap.put("scopeOfWork", in.services());
+                contentMap.put("milestones", List.of());
+                contentMap.put("pricingBreakdown", List.of(Map.of("item", "Platform Integration", "amount", in.budget())));
+                contentMap.put("roiEstimate", "Calculated post-pilot validation");
+                contentMap.put("commercialTerms", "Valid for 30 days");
+                if (in.platform() != null && !in.platform().isBlank()) {
+                    contentMap.put("platform", in.platform().trim());
+                }
+                content = json.writeValueAsString(contentMap);
             }
             MarketingProposal p = new MarketingProposal(
                     UUID.randomUUID(),
@@ -359,6 +367,7 @@ public class MarketingProposalController {
             @RequestParam(value = "duration", required = false) String duration,
             @RequestParam(value = "requirements", required = false) String requirements,
             @RequestParam(value = "uploadedBy", required = false) String uploadedBy,
+            @RequestParam(value = "platform", required = false) String platform,
             @RequestParam(value = "clientCompany", required = false) String clientCompany,
             @RequestParam(value = "contactName", required = false) String contactName,
             @RequestParam(value = "contactEmail", required = false) String contactEmail,
@@ -452,6 +461,7 @@ public class MarketingProposalController {
             contentMap.put("duration", (duration != null && !duration.isBlank()) ? duration.trim() : resolvedTimeline);
             contentMap.put("requirements", (requirements != null && !requirements.isBlank()) ? requirements.trim() : resolvedUseCase);
             contentMap.put("uploadedBy", (uploadedBy != null && !uploadedBy.isBlank()) ? uploadedBy.trim() : (auth.getToken().getClaimAsString("email") != null ? auth.getToken().getClaimAsString("email") : "Team Member"));
+            contentMap.put("platform", platform != null ? platform.trim() : "");
             contentMap.put("sourceType", "UPLOADED_DOCUMENT");
             contentMap.put("documentId", doc.getId().toString());
             contentMap.put("originalFilename", safeFilename);

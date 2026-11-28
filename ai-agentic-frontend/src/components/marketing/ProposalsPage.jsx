@@ -78,6 +78,7 @@ export const ProposalsPage = () => {
     duration: '3 Months',
     requirements: '',
     uploadedBy: authUser?.displayName || authUser?.name || authUser?.email || '',
+    platform: '',
     contactName: '',
     contactEmail: '',
     industry: 'Logistics & Supply Chain',
@@ -100,7 +101,8 @@ export const ProposalsPage = () => {
     useCase: 'Automate high-volume invoice and shipping exception handling with audit trails',
     services: ['Document Intake AI', 'Exception Queue Manager'],
     budget: '50000',
-    timeline: '3 months'
+    timeline: '3 months',
+    platform: ''
   });
 
   // AI Generated Draft
@@ -139,6 +141,7 @@ export const ProposalsPage = () => {
           duration: p.content?.duration || p.timeline || '',
           requirements: p.content?.requirements || p.useCase || '',
           uploadedBy: p.content?.uploadedBy || '',
+          platform: p.content?.platform || '',
           content: p.content || {},
           raw: p
         }));
@@ -211,7 +214,11 @@ export const ProposalsPage = () => {
         services: formData.services,
         budget: parseFloat(formData.budget) || 50000,
         timeline: formData.timeline,
-        content: generatedDraft || {}
+        platform: formData.platform.trim(),
+        content: {
+          ...(generatedDraft || {}),
+          ...(formData.platform.trim() ? { platform: formData.platform.trim() } : {})
+        }
       };
 
       const created = await createProposal(payload);
@@ -368,6 +375,7 @@ export const ProposalsPage = () => {
       data.append('duration', uploadFormData.duration.trim() || uploadFormData.timeline.trim());
       data.append('requirements', uploadFormData.requirements.trim() || uploadFormData.useCase.trim());
       data.append('uploadedBy', uploadFormData.uploadedBy.trim() || authUser?.displayName || authUser?.email || 'Team Member');
+      data.append('platform', uploadFormData.platform.trim());
       data.append('contactName', uploadFormData.contactName.trim() || 'Executive Decision Maker');
       data.append('contactEmail', uploadFormData.contactEmail.trim().toLowerCase());
       data.append('industry', uploadFormData.industry.trim());
@@ -668,6 +676,11 @@ ${attachmentNotice}
                               <User size={10} /> By: {prop.uploadedBy}
                             </span>
                           )}
+                          {prop.platform && (
+                            <span className="badge info" style={{ fontSize: 10, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                              <Layers size={10} /> Platform: {prop.platform}
+                            </span>
+                          )}
                         </div>
                         <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 3 }}>{prop.title}</h4>
                         <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
@@ -781,7 +794,7 @@ ${attachmentNotice}
               </div>
 
               {/* Procurement & Tender Specifications (Extracted by AI) */}
-              {(selectedProp.tenderId || selectedProp.demonstrationDate || selectedProp.projectStartDate || selectedProp.duration) && (
+              {(selectedProp.tenderId || selectedProp.demonstrationDate || selectedProp.projectStartDate || selectedProp.duration || selectedProp.platform || selectedProp.uploadedBy) && (
                 <div style={{ padding: '12px 14px', background: 'rgba(99, 102, 241, 0.06)', borderRadius: 7, border: '1px solid rgba(99, 102, 241, 0.2)' }}>
                   <div style={{ fontSize: 11, fontWeight: 700, color: '#818cf8', textTransform: 'uppercase', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
                     <Hash size={13} /> Tender & Procurement Specifications
@@ -827,6 +840,12 @@ ${attachmentNotice}
                       <div>
                         <span style={{ color: 'var(--text-muted)' }}>Uploaded By: </span>
                         <strong style={{ color: '#06b6d4' }}>{selectedProp.uploadedBy}</strong>
+                      </div>
+                    )}
+                    {selectedProp.platform && (
+                      <div>
+                        <span style={{ color: 'var(--text-muted)' }}>Platform: </span>
+                        <strong style={{ color: '#818cf8' }}>{selectedProp.platform}</strong>
                       </div>
                     )}
                   </div>
@@ -1089,6 +1108,19 @@ ${attachmentNotice}
                       onChange={e => setFormData({ ...formData, industry: e.target.value })}
                     />
                   </div>
+                </div>
+
+                <div style={{ marginBottom: 14 }}>
+                  <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>
+                    Platform
+                  </label>
+                  <input
+                    type="text"
+                    className="input"
+                    placeholder="e.g. GeM, Upwork, LinkedIn, CPPP, Direct"
+                    value={formData.platform}
+                    onChange={e => setFormData({ ...formData, platform: e.target.value })}
+                  />
                 </div>
 
                 <div style={{ marginBottom: 14 }}>
@@ -1613,6 +1645,20 @@ ${attachmentNotice}
                       onChange={e => setUploadFormData({ ...uploadFormData, industry: e.target.value })}
                     />
                   </div>
+                </div>
+
+                {/* Row 8.5: Platform (Manual Entry) */}
+                <div>
+                  <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 5, marginBottom: 4 }}>
+                    <Layers size={12} color="#6366f1" /> Platform
+                  </label>
+                  <input
+                    type="text"
+                    className="input"
+                    placeholder="e.g. GeM, CPPP, Upwork, LinkedIn, Direct"
+                    value={uploadFormData.platform}
+                    onChange={e => setUploadFormData({ ...uploadFormData, platform: e.target.value })}
+                  />
                 </div>
 
                 {/* Row 9: Services / Products Covered */}
