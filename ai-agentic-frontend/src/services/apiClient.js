@@ -3510,11 +3510,12 @@ export function scanLeadScraperNow(payload = {}) {
   return requestLeadScraper('/scan-now', { method: 'POST', body: JSON.stringify(payload) }, 'Toronto lead scan failed');
 }
 
-export function listScrapedLeads({ bhk = 'ALL', intent = 'ALL', q = '' } = {}) {
+export function listScrapedLeads({ bhk = 'ALL', intent = 'ALL', q = '', sort = 'NEWEST' } = {}) {
   const params = new URLSearchParams();
   if (bhk && bhk !== 'ALL') params.set('bhk', bhk);
   if (intent && intent !== 'ALL') params.set('intent', intent);
   if (q) params.set('q', q);
+  if (sort && sort !== 'NEWEST') params.set('sort', sort);
   const qs = params.toString();
   return requestLeadScraper(`/results${qs ? '?' + qs : ''}`, {}, 'Failed to load scraped leads');
 }

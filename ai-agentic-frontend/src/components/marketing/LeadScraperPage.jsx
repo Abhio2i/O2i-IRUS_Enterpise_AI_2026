@@ -123,9 +123,10 @@ export const LeadScraperPage = () => {
   const [savingCfg, setSavingCfg] = useState(false);
   const [syncingAll, setSyncingAll] = useState(false);
 
-  // Filters
+  // Filters & Sorting
   const [bhkFilter, setBhkFilter] = useState('ALL');
   const [intentFilter, setIntentFilter] = useState('ALL');
+  const [sortBy, setSortBy] = useState('NEWEST');
   const [searchQ, setSearchQ] = useState('');
 
   // Config draft fields
@@ -164,7 +165,7 @@ export const LeadScraperPage = () => {
     try {
       const [cfg, res] = await Promise.all([
         getLeadScraperConfig(),
-        listScrapedLeads({ bhk: bhkFilter, intent: intentFilter, q: searchQ }),
+        listScrapedLeads({ bhk: bhkFilter, intent: intentFilter, q: searchQ, sort: sortBy }),
       ]);
       if (cfg) {
         setConfig(cfg);
@@ -187,9 +188,9 @@ export const LeadScraperPage = () => {
     }
   };
 
-  const loadResultsOnly = async (bhk = bhkFilter, intent = intentFilter, q = searchQ) => {
+  const loadResultsOnly = async (bhk = bhkFilter, intent = intentFilter, q = searchQ, sort = sortBy) => {
     try {
-      const res = await listScrapedLeads({ bhk, intent, q });
+      const res = await listScrapedLeads({ bhk, intent, q, sort });
       const list = Array.isArray(res?.items) ? res.items : [];
       setStats(res?.stats || stats);
       setItems(list);
@@ -451,7 +452,16 @@ export const LeadScraperPage = () => {
           </div>
           <div>
             <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)' }}>Buyer / Renter</label>
-            <select className="input" value={intentType} onChange={(e) => setIntentType(e.target.value)}>
+            <select
+              className="input"
+              value={intentType}
+              onChange={(e) => {
+                const next = e.target.value;
+                setIntentType(next);
+                setIntentFilter(next);
+                loadResultsOnly(bhkFilter, next, searchQ, sortBy);
+              }}
+            >
               <option value="ALL">Buy &amp; Rent</option>
               <option value="RENT">Rent Only</option>
               <option value="BUY">Buy Only</option>
@@ -470,41 +480,61 @@ export const LeadScraperPage = () => {
         )}
       </div>
 
-      {/* Filter Bar */}
+      {/* Filter & Sort Bar */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           {['ALL', '1BHK', '2BHK', '3BHK', 'STUDIO'].map((b) => (
             <button
               key={b}
               type="button"
               className={`btn btn-xs ${bhkFilter === b ? 'btn-solid' : 'btn-ghost'}`}
               style={bhkFilter === b ? { background: '#2563eb', color: '#fff', border: 'none' } : undefined}
-              onClick={() => { setBhkFilter(b); loadResultsOnly(b, intentFilter, searchQ); }}
+              onClick={() => { setBhkFilter(b); loadResultsOnly(b, intentFilter, searchQ, sortBy); }}
             >
               {b === 'ALL' ? 'All BHK' : b}
             </button>
           ))}
-          <select
-            className="input"
-            style={{ width: 120, padding: '4px 8px', fontSize: 12 }}
-            value={intentFilter}
-            onChange={(e) => { setIntentFilter(e.target.value); loadResultsOnly(bhkFilter, e.target.value, searchQ); }}
-          >
-            <option value="ALL">All Intent</option>
-            <option value="RENT">Rent</option>
-            <option value="BUY">Buy</option>
-          </select>
+
+          <span style={{ width: 1, height: 18, background: 'var(--border-default)', margin: '0 2px' }} />
+
+          {[
+            { id: 'ALL', label: `All (${stats.total ?? 0})`, activeBg: '#0f172a' },
+            { id: 'BUY', label: `Buy (${stats.buy ?? 0})`, activeBg: '#16a34a' },
+            { id: 'RENT', label: `Rent (${stats.rent ?? 0})`, activeBg: '#7c3aed' },
+          ].map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              className={`btn btn-xs ${intentFilter === opt.id ? 'btn-solid' : 'btn-ghost'}`}
+              style={intentFilter === opt.id ? { background: opt.activeBg, color: '#fff', border: 'none' } : undefined}
+              onClick={() => { setIntentFilter(opt.id); loadResultsOnly(bhkFilter, opt.id, searchQ, sortBy); }}
+            >
+              {opt.label}
+            </button>
+          ))}
         </div>
 
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <select
+            className="input"
+            style={{ width: 155, padding: '4px 8px', fontSize: 12, height: 30 }}
+            value={sortBy}
+            onChange={(e) => { setSortBy(e.target.value); loadResultsOnly(bhkFilter, intentFilter, searchQ, e.target.value); }}
+            title="Sort scraped leads"
+          >
+            <option value="NEWEST">Sort: Newest</option>
+            <option value="BUY_FIRST">Sort: Buy First</option>
+            <option value="RENT_FIRST">Sort: Rent First</option>
+            <option value="HOT_FIRST">Sort: HOT / Urgency</option>
+          </select>
           <div style={{ position: 'relative' }}>
             <Search size={13} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
             <input
               className="input"
-              style={{ paddingLeft: 28, width: 230, fontSize: 12 }}
+              style={{ paddingLeft: 28, width: 210, fontSize: 12 }}
               placeholder="Filter area, budget, name..."
               value={searchQ}
-              onChange={(e) => { setSearchQ(e.target.value); loadResultsOnly(bhkFilter, intentFilter, e.target.value); }}
+              onChange={(e) => { setSearchQ(e.target.value); loadResultsOnly(bhkFilter, intentFilter, e.target.value, sortBy); }}
             />
           </div>
           <button type="button" className="btn btn-xs btn-ghost" onClick={loadAll}>

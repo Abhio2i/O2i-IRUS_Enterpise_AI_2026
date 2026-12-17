@@ -75,6 +75,7 @@ public class LeadScraperController {
             @RequestParam(required = false) String bhk,
             @RequestParam(required = false) String intent,
             @RequestParam(required = false) String q,
+            @RequestParam(required = false) String sort,
             JwtAuthenticationToken auth) {
         UUID tenant = tenantId(auth);
         List<ScrapedLead> all = scrapedRepo.findAllByTenantIdOrderByCreatedAtDesc(tenant);
@@ -90,13 +91,36 @@ public class LeadScraperController {
         String bhkFilter = bhk != null ? bhk.trim().toUpperCase(Locale.ROOT) : "";
         String intentFilter = intent != null ? intent.trim().toUpperCase(Locale.ROOT) : "";
         String needle = q != null ? q.trim().toLowerCase(Locale.ROOT) : "";
+        String sortKey = sort != null ? sort.trim().toUpperCase(Locale.ROOT) : "NEWEST";
+
+        java.util.Comparator<ScrapedLead> cmp = switch (sortKey) {
+            case "BUY_FIRST" -> java.util.Comparator
+                    .<ScrapedLead>comparingInt(s -> ("BUY".equalsIgnoreCase(s.getIntentType()) || "INVEST".equalsIgnoreCase(s.getIntentType())) ? 0 : 1)
+                    .thenComparing(java.util.Comparator.comparingInt(ScrapedLead::getUrgencyScore).reversed())
+                    .thenComparing(ScrapedLead::getCreatedAt, java.util.Comparator.reverseOrder());
+            case "RENT_FIRST" -> java.util.Comparator
+                    .<ScrapedLead>comparingInt(s -> "RENT".equalsIgnoreCase(s.getIntentType()) ? 0 : 1)
+                    .thenComparing(java.util.Comparator.comparingInt(ScrapedLead::getUrgencyScore).reversed())
+                    .thenComparing(ScrapedLead::getCreatedAt, java.util.Comparator.reverseOrder());
+            case "HOT_FIRST" -> java.util.Comparator
+                    .<ScrapedLead>comparingInt(ScrapedLead::getUrgencyScore).reversed()
+                    .thenComparing(ScrapedLead::getCreatedAt, java.util.Comparator.reverseOrder());
+            default -> java.util.Comparator.comparing(ScrapedLead::getCreatedAt, java.util.Comparator.reverseOrder());
+        };
 
         List<Map<String, Object>> filtered = all.stream()
                 .filter(s -> bhkFilter.isBlank() || "ALL".equals(bhkFilter) || bhkFilter.equals(s.getBhkType()))
-                .filter(s -> intentFilter.isBlank() || "ALL".equals(intentFilter) || intentFilter.equals(s.getIntentType()))
+                .filter(s -> {
+                    if (intentFilter.isBlank() || "ALL".equals(intentFilter)) return true;
+                    if ("BUY".equals(intentFilter)) {
+                        return "BUY".equalsIgnoreCase(s.getIntentType()) || "INVEST".equalsIgnoreCase(s.getIntentType());
+                    }
+                    return intentFilter.equalsIgnoreCase(s.getIntentType());
+                })
                 .filter(s -> needle.isBlank()
                         || (s.getTitle() + " " + safe(s.getSnippet()) + " " + safe(s.getCity()) + " " + safe(s.getAuthorName()))
                                 .toLowerCase(Locale.ROOT).contains(needle))
+                .sorted(cmp)
                 .map(this::toLeadDto)
                 .toList();
 

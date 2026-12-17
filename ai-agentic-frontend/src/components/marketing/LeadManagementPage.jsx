@@ -50,6 +50,16 @@ const INTERACTION_ICONS = {
   Note: Globe,
 };
 
+const getLeadIntent = (lead) => {
+  const txt = `${lead?.designation || ''} ${lead?.interest || ''}`.toUpperCase();
+  if (/\b(BUY|BUYER|INVEST)\b/.test(txt) || txt.includes('BUY SEEKER')) return 'BUY';
+  if (/\b(RENT|RENTER|RENTAL|LEASE)\b/.test(txt) || txt.includes('RENT SEEKER')) return 'RENT';
+  const fallback = `${lead?.notes || ''} ${lead?.categoryName || ''}`.toUpperCase();
+  if (fallback.includes('BUY SEEKER') || fallback.includes('TO BUY')) return 'BUY';
+  if (fallback.includes('RENT SEEKER') || fallback.includes('TO RENT')) return 'RENT';
+  return '';
+};
+
 const EMPTY_FORM = {
   name: '',
   company: '',
@@ -84,6 +94,8 @@ export const LeadManagementPage = () => {
   const [filterCategory, setFilterCategory] = useState('ALL');
   const [filterChannel, setFilterChannel] = useState('ALL');
   const [filterStatus, setFilterStatus] = useState('ALL');
+  const [filterIntent, setFilterIntent] = useState('ALL'); // 'ALL' | 'BUY' | 'RENT'
+  const [sortBy, setSortBy] = useState('NEWEST'); // 'NEWEST' | 'BUY_FIRST' | 'RENT_FIRST' | 'HOT_FIRST' | 'SCORE_DESC'
 
   // Detail & Notifications
   const [selectedLeadId, setSelectedLeadId] = useState(null);
@@ -172,10 +184,14 @@ export const LeadManagementPage = () => {
     return m;
   }, [channels]);
 
+  const buyCount = useMemo(() => leads.filter(l => getLeadIntent(l) === 'BUY').length, [leads]);
+  const rentCount = useMemo(() => leads.filter(l => getLeadIntent(l) === 'RENT').length, [leads]);
+
   const filteredLeads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return leads.filter(l => {
+    const list = leads.filter(l => {
       if (filterStatus !== 'ALL' && l.status !== filterStatus) return false;
+      if (filterIntent !== 'ALL' && getLeadIntent(l) !== filterIntent) return false;
       if (filterCategory !== 'ALL' && l.categoryId !== filterCategory && l.categoryName !== filterCategory) return false;
       if (filterChannel !== 'ALL' && l.referenceChannelId !== filterChannel && l.referenceChannelName !== filterChannel) return false;
       if (q) {
@@ -187,7 +203,27 @@ export const LeadManagementPage = () => {
       }
       return true;
     });
-  }, [leads, filterStatus, filterCategory, filterChannel, searchQuery]);
+
+    if (sortBy === 'NEWEST') return list;
+
+    const statusRank = { HOT: 0, WARM: 1, COLD: 2 };
+    const intentRankBuy = { BUY: 0, RENT: 1, '': 2 };
+    const intentRankRent = { RENT: 0, BUY: 1, '': 2 };
+
+    return [...list].sort((a, b) => {
+      if (sortBy === 'BUY_FIRST') {
+        const diff = intentRankBuy[getLeadIntent(a)] - intentRankBuy[getLeadIntent(b)];
+        if (diff !== 0) return diff;
+      } else if (sortBy === 'RENT_FIRST') {
+        const diff = intentRankRent[getLeadIntent(a)] - intentRankRent[getLeadIntent(b)];
+        if (diff !== 0) return diff;
+      } else if (sortBy === 'HOT_FIRST') {
+        const sDiff = (statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9);
+        if (sDiff !== 0) return sDiff;
+      }
+      return (b.score ?? 0) - (a.score ?? 0);
+    });
+  }, [leads, filterStatus, filterIntent, filterCategory, filterChannel, searchQuery, sortBy]);
 
   const selectedLead = useMemo(
     () => leads.find(l => l.id === selectedLeadId) || null,
@@ -656,6 +692,37 @@ export const LeadManagementPage = () => {
             </div>
 
             <div style={{ display: 'flex', gap: 4 }}>
+              {[
+                { id: 'ALL', label: 'All Intent', bg: '#0f172a' },
+                { id: 'BUY', label: `Buy (${buyCount})`, bg: '#16a34a' },
+                { id: 'RENT', label: `Rent (${rentCount})`, bg: '#7c3aed' },
+              ].map(opt => (
+                <button
+                  key={opt.id}
+                  className={`btn btn-xs ${filterIntent === opt.id ? 'btn-solid' : 'btn-ghost'}`}
+                  style={filterIntent === opt.id ? { background: opt.bg, color: '#fff', border: 'none' } : undefined}
+                  onClick={() => setFilterIntent(opt.id)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <select
+              className="input"
+              style={{ height: 30, fontSize: 12, padding: '2px 8px', width: 150 }}
+              value={sortBy}
+              onChange={e => setSortBy(e.target.value)}
+              title="Sort leads"
+            >
+              <option value="NEWEST">Sort: Newest</option>
+              <option value="BUY_FIRST">Sort: Buy First</option>
+              <option value="RENT_FIRST">Sort: Rent First</option>
+              <option value="HOT_FIRST">Sort: HOT First</option>
+              <option value="SCORE_DESC">Sort: Score High-Low</option>
+            </select>
+
+            <div style={{ display: 'flex', gap: 4 }}>
               {['ALL', 'HOT', 'WARM', 'COLD'].map(s => (
                 <button
                   key={s}
@@ -765,11 +832,22 @@ export const LeadManagementPage = () => {
                             ) : <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>—</span>}
                           </td>
                           <td>
-                            {lead.interest ? (
-                              <span style={{ fontSize: 12, color: 'var(--text-primary)', fontWeight: 500 }}>
-                                {lead.interest}
-                              </span>
-                            ) : <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>—</span>}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              {getLeadIntent(lead) && (
+                                <span style={{
+                                  fontSize: 10, fontWeight: 800, padding: '2px 7px', borderRadius: 10,
+                                  background: getLeadIntent(lead) === 'BUY' ? 'rgba(22,163,74,0.14)' : 'rgba(124,58,237,0.12)',
+                                  color: getLeadIntent(lead) === 'BUY' ? '#15803d' : '#7c3aed',
+                                }}>
+                                  {getLeadIntent(lead)}
+                                </span>
+                              )}
+                              {lead.interest ? (
+                                <span style={{ fontSize: 12, color: 'var(--text-primary)', fontWeight: 500 }}>
+                                  {lead.interest}
+                                </span>
+                              ) : (!getLeadIntent(lead) && <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>—</span>)}
+                            </div>
                           </td>
                           <td>
                             {lead.referenceChannelName ? (
@@ -867,6 +945,15 @@ export const LeadManagementPage = () => {
                           <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 2 }}>{lead.name}</div>
                           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 6 }}>{lead.company || 'No company'}</div>
                           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 6 }}>
+                            {getLeadIntent(lead) && (
+                              <span style={{
+                                fontSize: 9.5, fontWeight: 800, padding: '1px 6px', borderRadius: 10,
+                                background: getLeadIntent(lead) === 'BUY' ? 'rgba(22,163,74,0.14)' : 'rgba(124,58,237,0.12)',
+                                color: getLeadIntent(lead) === 'BUY' ? '#15803d' : '#7c3aed',
+                              }}>
+                                {getLeadIntent(lead)}
+                              </span>
+                            )}
                             {lead.categoryName && (
                               <span style={{ fontSize: 9.5, fontWeight: 600, padding: '1px 6px', borderRadius: 10, background: `${catColor}18`, color: catColor }}>
                                 {lead.categoryName}
