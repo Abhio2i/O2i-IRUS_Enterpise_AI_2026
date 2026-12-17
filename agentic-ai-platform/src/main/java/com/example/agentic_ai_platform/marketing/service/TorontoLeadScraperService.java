@@ -411,8 +411,8 @@ public class TorontoLeadScraperService {
         if (!"RENT".equals(intentFilter)) {
             // BUY Bucket 1: Reddit Canadian home-buyer communities (short syntax so Google enforces site:)
             queries.add("(\"first time home buyer\" OR \"buying a condo\" OR \"buying a house\" OR \"looking to buy\") (Toronto OR Mississauga OR Brampton OR Markham OR \"North York\") (site:reddit.com/r/TorontoRealEstate OR site:reddit.com/r/PersonalFinanceCanada OR site:reddit.com/r/RealEstateCanada OR site:reddit.com/r/FirstTimeHomeBuyer)");
-            // BUY Bucket 2: RedFlagDeals Real Estate & UrbanToronto forums
-            queries.add("(\"looking to buy\" OR \"buying a condo\" OR \"buying a house\" OR \"buying agent\" OR \"first time\") (Toronto OR Mississauga OR Markham OR Vaughan) (condo OR house OR mortgage) (site:forums.redflagdeals.com OR site:urbantoronto.ca/forum)");
+            // BUY Bucket 2: UrbanToronto Forum + Ontario/GTA buyer subreddits (no PoW anti-bot gate)
+            queries.add("(\"looking to buy\" OR \"buying a condo\" OR \"buying a house\" OR \"first time buyer\" OR \"realtor recommendation\") (Toronto OR Mississauga OR Markham OR Vaughan) (condo OR house OR mortgage) (site:urbantoronto.ca/forum OR site:reddit.com/r/OntarioRealEstate OR site:reddit.com/r/MortgagesCanada OR site:reddit.com/r/askTO OR site:reddit.com/r/mississauga)");
             // BUY Bucket 3: Facebook Groups BUY seeker posts
             queries.add("(\"looking to buy\" OR \"looking for a house\" OR \"looking for detached\" OR \"looking for a condo\") (Toronto OR Mississauga OR Brampton OR Markham OR Scarborough) site:facebook.com/groups/*/posts");
             // BUY Bucket 4: X (Twitter) & LinkedIn home-buying seekers
@@ -533,12 +533,12 @@ public class TorontoLeadScraperService {
         if (l.contains("zillow.com") || l.contains("rentals.ca") || l.contains("realtor.ca") || l.contains("realtor.com")
                 || l.contains("rentfaster.ca") || l.contains("condos.ca") || l.contains("housesigma.com") || l.contains("strata.ca")
                 || l.contains("zolo.ca") || l.contains("wowa.ca") || l.contains("youtube.com") || l.contains("instagram.com")
-                || l.contains("tiktok.com") || l.contains("ownersdirectmalta")) {
+                || l.contains("tiktok.com") || l.contains("ownersdirectmalta") || l.contains("redflagdeals.com")
+                || l.contains("official-mortgage-rates-thread")) {
             return true;
         }
         boolean allowedCommunity = (l.contains("reddit.com/r/") && l.contains("/comments/"))
                 || (l.contains("facebook.com/groups/") && (l.contains("/posts/") || l.contains("/permalink/")))
-                || l.contains("forums.redflagdeals.com/")
                 || l.contains("urbantoronto.ca/forum/threads/")
                 || l.contains("kijiji.ca/v-")
                 || ((l.contains("x.com/") || l.contains("twitter.com/")) && l.contains("/status/"))

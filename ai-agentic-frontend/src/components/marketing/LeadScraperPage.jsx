@@ -320,20 +320,22 @@ export const LeadScraperPage = () => {
 
   const handleCopyAndOpenPlatform = async (item) => {
     const msg = draftsById[item.id] ?? buildDefaultDraft(item);
-    await copyTextToClipboard(msg);
     const target = getPlatformTarget(item, msg);
-    if (target.openUrl) {
-      window.open(target.openUrl, '_blank', 'noopener');
+    const rawUrl = (target.openUrl || item.sourceUrl || '').trim();
+    const safeUrl = rawUrl && !/^https?:\/\//i.test(rawUrl) ? `https://${rawUrl}` : rawUrl;
+    if (safeUrl) {
+      window.open(safeUrl, '_blank', 'noopener,noreferrer');
     }
-    showMsg(target.toast);
+    await copyTextToClipboard(msg);
+    showMsg(safeUrl ? target.toast : 'AI message copied (no post link found).');
   };
 
   const handleOpenWhatsApp = async (item) => {
     const msg = draftsById[item.id] ?? buildDefaultDraft(item);
-    await copyTextToClipboard(msg);
     const digits = (item.contactPhone || '').replace(/[^0-9]/g, '');
     const waNum = digits.length === 10 ? `1${digits}` : digits;
-    window.open(`https://wa.me/${waNum}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+    window.open(`https://wa.me/${waNum}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
+    await copyTextToClipboard(msg);
   };
 
   const handleSaveOne = async (id) => {
