@@ -66,9 +66,45 @@ const getPlatformTarget = (item, draftMsg) => {
       toast: 'AI message copied! Paste in LinkedIn message or comment.',
     };
   }
+  if (lower.includes('redflagdeals.com')) {
+    return {
+      platform: 'RedFlagDeals',
+      btnLabel: 'Copy AI Msg & Open RedFlagDeals ↗',
+      color: '#dc2626',
+      openUrl: item.sourceUrl || item.authorProfileUrl,
+      toast: 'AI message copied! Paste reply on RedFlagDeals thread.',
+    };
+  }
+  if (lower.includes('urbantoronto.ca')) {
+    return {
+      platform: 'UrbanToronto',
+      btnLabel: 'Copy AI Msg & Open UrbanToronto ↗',
+      color: '#0f766e',
+      openUrl: item.sourceUrl || item.authorProfileUrl,
+      toast: 'AI message copied! Paste reply on UrbanToronto forum.',
+    };
+  }
+  if (lower.includes('x.com') || lower.includes('twitter.com')) {
+    return {
+      platform: 'X / Twitter',
+      btnLabel: 'Copy AI Msg & Open X Post ↗',
+      color: '#0f172a',
+      openUrl: item.sourceUrl || item.authorProfileUrl,
+      toast: 'AI message copied! Paste reply or DM on X.',
+    };
+  }
+  if (lower.includes('quora.com')) {
+    return {
+      platform: 'Quora',
+      btnLabel: 'Copy AI Msg & Open Quora ↗',
+      color: '#b92b27',
+      openUrl: item.sourceUrl || item.authorProfileUrl,
+      toast: 'AI message copied! Paste answer/DM on Quora.',
+    };
+  }
   return {
     platform: item.source || 'Website',
-    btnLabel: 'Copy AI Msg & Open Website ↗',
+    btnLabel: `Copy AI Msg & Open ${item.source || 'Website'} ↗`,
     color: '#2563eb',
     openUrl: item.sourceUrl || item.authorProfileUrl,
     toast: 'AI message copied! Paste on the opened website.',
@@ -96,7 +132,7 @@ export const LeadScraperPage = () => {
   const [city, setCity] = useState('Toronto, Canada');
   const [selectedBhks, setSelectedBhks] = useState(['1BHK', '2BHK', '3BHK']);
   const [intentType, setIntentType] = useState('ALL');
-  const [subreddits, setSubreddits] = useState('TorontoRenting,torontorealestate,TorontoHousing,askTO');
+  const [subreddits, setSubreddits] = useState('TorontoRealEstate,RealEstateCanada,PersonalFinanceCanada,TorontoRenting,askTO,MortgagesCanada');
   const [autoSaveToCrm, setAutoSaveToCrm] = useState(true);
   const [autoEnabled, setAutoEnabled] = useState(true);
 
@@ -136,7 +172,7 @@ export const LeadScraperPage = () => {
         const arr = (cfg.bhkTypes || '1BHK,2BHK,3BHK').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
         if (arr.length > 0) setSelectedBhks(arr);
         setIntentType(cfg.intentType || 'ALL');
-        setSubreddits(cfg.subreddits || 'TorontoRenting,torontorealestate,TorontoHousing,askTO');
+        setSubreddits(cfg.subreddits || 'TorontoRealEstate,RealEstateCanada,PersonalFinanceCanada,TorontoRenting,askTO,MortgagesCanada');
         setAutoSaveToCrm(cfg.autoSaveToCrm !== false);
         setAutoEnabled(Boolean(cfg.enabled));
       }
@@ -302,7 +338,7 @@ export const LeadScraperPage = () => {
           <div className="page-tag">Marketing · Real Estate Intent Scraper (Option A)</div>
           <h2 style={{ margin: '4px 0 6px' }}>Toronto Lead Finder (1BHK / 2BHK / 3BHK)</h2>
           <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
-            Extracts name, phone/email (when shared in post), BHK &amp; budget from Reddit, Facebook, LinkedIn &amp; Kijiji — plus 1-click AI draft copy &amp; direct profile/DM open.
+            Pulls live <strong>Buy &amp; Rent</strong> seekers (name, phone/email when shared, BHK &amp; budget) from Reddit, Facebook Groups, RedFlagDeals, UrbanToronto, X &amp; Kijiji — plus 1-click AI draft copy &amp; direct reply.
           </p>
         </div>
 
@@ -345,7 +381,7 @@ export const LeadScraperPage = () => {
         <div className="stat-card">
           <div className="stat-label">Total Toronto Seekers</div>
           <div className="stat-value">{stats.total ?? 0}</div>
-          <div className="stat-desc">{stats.syncedToCrm ?? 0} saved in Lead Management</div>
+          <div className="stat-desc">Buy: {stats.buy ?? 0} · Rent: {stats.rent ?? 0} · {stats.syncedToCrm ?? 0} in Leads</div>
         </div>
         <div className="stat-card">
           <div className="stat-label">1BHK / 1BR Seekers</div>
@@ -501,7 +537,16 @@ export const LeadScraperPage = () => {
                       <span style={{ fontSize: 10.5, fontWeight: 800, padding: '2px 8px', borderRadius: 99, background: 'rgba(37,99,235,0.12)', color: '#2563eb' }}>
                         {item.bhkType}
                       </span>
-                      <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: 'rgba(124,58,237,0.12)', color: '#7c3aed' }}>
+                      <span
+                        style={{
+                          fontSize: 10.5,
+                          fontWeight: 800,
+                          padding: '2px 8px',
+                          borderRadius: 99,
+                          background: item.intentType === 'BUY' ? 'rgba(22,163,74,0.14)' : 'rgba(124,58,237,0.12)',
+                          color: item.intentType === 'BUY' ? '#15803d' : '#7c3aed',
+                        }}
+                      >
                         {item.intentType}
                       </span>
                       {item.status === 'HOT' && (

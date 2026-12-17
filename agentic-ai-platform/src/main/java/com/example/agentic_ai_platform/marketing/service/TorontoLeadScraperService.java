@@ -154,10 +154,9 @@ public class TorontoLeadScraperService {
             scrapedRepo.flush();
         }
 
-        Set<String> targetBhkSet = parseSet(bhkFilterRaw);
-        List<RawCandidate> rawCandidates = new ArrayList<>();
         List<String> sourcesUsed = new ArrayList<>();
-
+        Set<String> targetBhkSet = parseSet(bhkFilterRaw);
+        List<RawCandidate> redditCandidates = new ArrayList<>();
         // 1. Collect from Reddit public JSON API (Toronto housing communities)
         List<String> subs = Arrays.stream(safe(subredditsRaw).split("[,\\s]+"))
                 .map(s -> s.trim().replaceFirst("^/?r/", ""))
@@ -169,20 +168,23 @@ public class TorontoLeadScraperService {
         int redditFetched = 0;
         for (String sub : subs) {
             List<RawCandidate> hits = fetchRedditIntentPosts(sub, targetBhkSet, intentFilter);
-            rawCandidates.addAll(hits);
+            redditCandidates.addAll(hits);
             redditFetched += hits.size();
         }
         if (redditFetched > 0) sourcesUsed.add("Reddit (" + redditFetched + ")");
 
-        // 2. Collect from Google via SerpAPI if configured for this tenant or platform
+        // 2. Collect from Google via SerpAPI if configured for this tenant or platform (BUY + RENT + Forums + FB + X)
         TenantMailService.ResolvedSerpContext serp = tenantMailService.resolveSerpContext(tenantId);
+        List<RawCandidate> serpHits = new ArrayList<>();
         int serpFetched = 0;
         if (serp.configured()) {
-            List<RawCandidate> serpHits = fetchSerpIntentResults(serp.apiKey(), city, targetBhkSet, intentFilter, customKeywords);
-            rawCandidates.addAll(serpHits);
+            serpHits = fetchSerpIntentResults(serp.apiKey(), city, targetBhkSet, intentFilter, customKeywords);
             serpFetched = serpHits.size();
             if (serpFetched > 0) sourcesUsed.add("Google/SerpAPI (" + serpFetched + ")");
         }
+
+        // Interleave SerpAPI (which puts BUY & multi-source first) with direct Reddit so neither crowds out the other
+        List<RawCandidate> rawCandidates = interleaveCandidates(List.of(serpHits, redditCandidates));
 
         // Deduplicate against already saved leads & current batch
         Map<String, RawCandidate> uniqueBatch = new LinkedHashMap<>();
@@ -198,7 +200,7 @@ public class TorontoLeadScraperService {
         int filteredOut = 0;
 
         if (!freshCandidates.isEmpty()) {
-            List<RawCandidate> batchSlice = freshCandidates.stream().limit(25).toList();
+            List<RawCandidate> batchSlice = freshCandidates.stream().limit(36).toList();
             Map<String, ClassifiedIntent> aiResults = classifyBatchWithGroq(batchSlice, city);
 
             for (RawCandidate rc : batchSlice) {
@@ -404,21 +406,39 @@ public class TorontoLeadScraperService {
             Set<String> bhkSet,
             String intentFilter,
             String customKeywords) {
-        List<RawCandidate> out = new ArrayList<>();
         String cityNeedle = hasText(city) ? city.replace(", Canada", "").trim() : "Toronto";
+        String cityScope = "(\"Toronto\" OR \"North York\" OR \"Mississauga\" OR \"Brampton\" OR \"Markham\" OR \"Vaughan\" OR \"Etobicoke\" OR \"Scarborough\" OR \"" + cityNeedle + "\")";
         String bhkQ = "(\"1 bedroom\" OR \"1BR\" OR \"1BHK\" OR \"2 bedroom\" OR \"2BR\" OR \"2BHK\" OR \"3 bedroom\" OR \"3BR\" OR \"3BHK\")";
-        String intentVerb = "BUY".equals(intentFilter)
-                ? "(\"looking to buy\" OR \"want to buy\" OR \"buying\" OR \"first time buyer\")"
-                : "(\"looking for\" OR \"searching for\" OR \"need\" OR \"rent\" OR \"looking to buy\")";
 
-        List<String> queries = List.of(
-                intentVerb + " " + bhkQ + " " + cityNeedle + " (condo OR apartment OR house) (site:reddit.com/r/TorontoRenting OR site:reddit.com/r/torontorealestate OR site:reddit.com/r/TorontoHousing OR site:kijiji.ca/v-)",
-                intentVerb + " " + bhkQ + " " + cityNeedle + " (condo OR apartment OR housing) site:facebook.com/groups/*/posts"
-        );
+        List<String> queries = new ArrayList<>();
+        if (!"RENT".equals(intentFilter)) {
+            // BUY Bucket 1: Active Toronto/GTA home buyers across top Canadian real estate Reddit communities
+            queries.add("(\"looking to buy\" OR \"first time home buyer\" OR \"FTHB\" OR \"buying a condo\" OR \"buying a house\" OR \"buying a townhouse\" OR \"pre-approval\" OR \"realtor recommendation\") "
+                    + cityScope + " -for_sale -MLS (site:reddit.com/r/TorontoRealEstate OR site:reddit.com/r/PersonalFinanceCanada OR site:reddit.com/r/RealEstateCanada OR site:reddit.com/r/OntarioRealEstate OR site:reddit.com/r/FirstTimeHomeBuyer OR site:reddit.com/r/MortgagesCanada OR site:reddit.com/r/askTO OR site:reddit.com/r/mississauga)");
+            // BUY Bucket 2: RedFlagDeals Real Estate, UrbanToronto & Quora buyer discussions
+            queries.add("(\"looking to buy\" OR \"buying a condo\" OR \"buying a house\" OR \"buying agent\" OR \"first time buyer\" OR \"townhouse\" OR \"detached\") "
+                    + cityScope + " (\"condo\" OR \"house\" OR \"townhouse\" OR \"mortgage\" OR \"realtor\") -\"GTA 6\" -\"Grand Theft Auto\" (site:forums.redflagdeals.com OR site:urbantoronto.ca/forum OR site:quora.com)");
+            // BUY Bucket 3: Facebook Groups BUY seeker posts
+            queries.add("(\"looking to buy\" OR \"want to buy\" OR \"first time home buyer\" OR \"looking for detached\" OR \"looking for a house\" OR \"looking for a condo\") "
+                    + cityScope + " site:facebook.com/groups/*/posts");
+            // BUY Bucket 4: X (Twitter) & LinkedIn public home-buying seekers
+            queries.add("(\"looking to buy\" OR \"house hunting\" OR \"buying my first home\" OR \"need a realtor\") "
+                    + cityScope + " -brokerage -\"check out\" -\"GTA 6\" (site:x.com OR site:twitter.com OR site:linkedin.com/posts)");
+        }
+        if (!"BUY".equals(intentFilter)) {
+            // RENT Bucket 1: Reddit + Kijiji rentals
+            queries.add("(\"looking for\" OR \"searching for\" OR \"need a\" OR \"moving to\") " + bhkQ + " " + cityNeedle
+                    + " (rent OR condo OR apartment) (site:reddit.com/r/TorontoRenting OR site:reddit.com/r/TorontoHousing OR site:kijiji.ca/v-)");
+            // RENT Bucket 2: Facebook Groups rental seekers
+            queries.add("(\"looking to rent\" OR \"looking for\" OR \"searching for\") " + bhkQ + " " + cityNeedle
+                    + " (condo OR apartment OR housing) site:facebook.com/groups/*/posts");
+        }
 
+        List<List<RawCandidate>> buckets = new ArrayList<>();
         for (String q : queries) {
+            List<RawCandidate> bucketHits = new ArrayList<>();
             try {
-                String url = "https://serpapi.com/search.json?engine=google&gl=ca&hl=en&num=15&q="
+                String url = "https://serpapi.com/search.json?engine=google&gl=ca&hl=en&tbs=qdr:m&num=12&q="
                         + enc(q) + "&api_key=" + enc(apiKey);
 
                 HttpRequest req = HttpRequest.newBuilder(URI.create(url))
@@ -441,10 +461,29 @@ public class TorontoLeadScraperService {
                         continue;
                     }
                     RawCandidate candidate = enrichSerpCandidate(link, title, snippet);
-                    out.add(candidate);
+                    bucketHits.add(candidate);
                 }
             } catch (Exception e) {
                 log.warn("SerpAPI real-estate scan skipped: {}", e.getMessage());
+            }
+            if (!bucketHits.isEmpty()) {
+                buckets.add(bucketHits);
+            }
+        }
+        return interleaveCandidates(buckets);
+    }
+
+    private static List<RawCandidate> interleaveCandidates(List<List<RawCandidate>> buckets) {
+        List<RawCandidate> out = new ArrayList<>();
+        int max = 0;
+        for (List<RawCandidate> b : buckets) {
+            if (b != null && b.size() > max) max = b.size();
+        }
+        for (int i = 0; i < max; i++) {
+            for (List<RawCandidate> b : buckets) {
+                if (b != null && i < b.size()) {
+                    out.add(b.get(i));
+                }
             }
         }
         return out;
@@ -498,13 +537,17 @@ public class TorontoLeadScraperService {
 
     private static boolean isJunkDirectoryUrl(String link) {
         String l = safe(link).toLowerCase(Locale.ROOT);
-        if (l.contains("zillow.com") || l.contains("rentals.ca") || l.contains("realtor.ca") || l.contains("rentfaster.ca") || l.contains("condos.ca")) {
+        if (l.contains("zillow.com") || l.contains("rentals.ca") || l.contains("realtor.ca") || l.contains("realtor.com")
+                || l.contains("rentfaster.ca") || l.contains("condos.ca") || l.contains("housesigma.com") || l.contains("strata.ca")) {
             return true;
         }
         if (l.contains("kijiji.ca/b-")) {
             return true;
         }
         if (l.contains("facebook.com/groups/") && !l.contains("/posts/") && !l.contains("/permalink/")) {
+            return true;
+        }
+        if ((l.contains("x.com/") || l.contains("twitter.com/")) && !l.contains("/status/")) {
             return true;
         }
         return false;
@@ -547,48 +590,52 @@ public class TorontoLeadScraperService {
 
     private Map<String, ClassifiedIntent> classifyBatchWithGroq(List<RawCandidate> batch, String city) {
         Map<String, ClassifiedIntent> out = new LinkedHashMap<>();
-        try {
-            StringBuilder itemsTxt = new StringBuilder();
-            for (int i = 0; i < batch.size(); i++) {
-                RawCandidate rc = batch.get(i);
-                itemsTxt.append("[").append(i).append("] KEY=").append(rc.externalKey())
-                        .append(" | SOURCE=").append(rc.source())
-                        .append(" | AUTHOR=").append(rc.authorName())
-                        .append(" | TITLE=").append(rc.title())
-                        .append(" | TEXT=").append(snippet(rc.text(), 360))
-                        .append("\n");
-            }
+        String sys = "You are a Toronto (Canada) RE/MAX real estate lead qualifier. "
+                + "For each post, decide whether the author is genuinely SEEKING/ASKING about BUYING or RENTING a residential unit (1BHK/1BR, 2BHK/2BR, 3BHK/3BR, Studio, Condo, Townhouse, House) in " + city + " or Greater Toronto Area. "
+                + "Include first-time home buyers (FTHB), pre-approval seekers, and buyers comparing neighborhoods or asking for a realtor. "
+                + "Mark isSeeker=false if it is a realtor/broker/landlord advertising listings or services, news video/article, or non-housing discussion (like video games, gift cards, or commercial news). "
+                + "Extract any real person name, phone number, or email explicitly present in the post/title (never invent fake phone numbers or emails; leave empty if none). "
+                + "Also write a friendly, personalized 2-sentence RE/MAX Toronto DM reply (`outreachDraft`) referencing their BUY/RENT goal, unit type, budget, and area. "
+                + "Return ONLY JSON: {\"items\": [{\"key\": \"...\", \"isSeeker\": true/false, \"contactName\": \"real name if mentioned or empty\", \"phone\": \"phone if present or empty\", \"email\": \"email if present or empty\", \"bhkType\": \"1BHK\"|\"2BHK\"|\"3BHK\"|\"STUDIO\"|\"OTHER\", \"intentType\": \"RENT\"|\"BUY\"|\"INVEST\", \"area\": \"Toronto neighborhood\", \"budget\": \"$... or empty\", \"urgencyScore\": 0-100, \"summary\": \"concise 1-sentence buyer/renter need\", \"outreachDraft\": \"short warm RE/MAX outreach message\"}]}.";
 
-            String sys = "You are a Toronto (Canada) RE/MAX real estate lead qualifier. "
-                    + "For each post, decide whether the author is genuinely SEEKING a residential unit (1BHK/1BR, 2BHK/2BR, 3BHK/3BR, Studio) to RENT or BUY in " + city + ". "
-                    + "Mark isSeeker=false if it is a landlord/realtor advertising a property or unrelated discussion. "
-                    + "Extract any real person name, phone number, or email explicitly present in the post/title (never invent fake phone numbers or emails; leave empty if none). "
-                    + "Also write a friendly, personalized 2-sentence RE/MAX Toronto DM reply (`outreachDraft`) referencing their BHK/budget/area. "
-                    + "Return ONLY JSON: {\"items\": [{\"key\": \"...\", \"isSeeker\": true/false, \"contactName\": \"real name if mentioned or empty\", \"phone\": \"phone if present or empty\", \"email\": \"email if present or empty\", \"bhkType\": \"1BHK\"|\"2BHK\"|\"3BHK\"|\"STUDIO\"|\"OTHER\", \"intentType\": \"RENT\"|\"BUY\"|\"INVEST\", \"area\": \"Toronto neighborhood\", \"budget\": \"$... or empty\", \"urgencyScore\": 0-100, \"summary\": \"concise 1-sentence buyer/renter need\", \"outreachDraft\": \"short warm RE/MAX outreach message\"}]}.";
-
-            JsonNode res = groq.generateStructuredJson(sys, itemsTxt.toString());
-            JsonNode items = res.path("items");
-            if (items.isArray()) {
-                for (JsonNode it : items) {
-                    String key = it.path("key").asText("");
-                    if (key.isBlank()) continue;
-                    out.put(key, new ClassifiedIntent(
-                            it.path("isSeeker").asBoolean(true),
-                            it.path("contactName").asText("").trim(),
-                            it.path("phone").asText("").trim(),
-                            it.path("email").asText("").trim(),
-                            normalizeBhk(it.path("bhkType").asText("OTHER")),
-                            normalizeIntent(it.path("intentType").asText("RENT")),
-                            it.path("area").asText(city),
-                            it.path("budget").asText(""),
-                            Math.max(10, Math.min(100, it.path("urgencyScore").asInt(65))),
-                            it.path("summary").asText(""),
-                            it.path("outreachDraft").asText("").trim()
-                    ));
+        for (int start = 0; start < batch.size(); start += 15) {
+            List<RawCandidate> chunk = batch.subList(start, Math.min(start + 15, batch.size()));
+            try {
+                StringBuilder itemsTxt = new StringBuilder();
+                for (int i = 0; i < chunk.size(); i++) {
+                    RawCandidate rc = chunk.get(i);
+                    itemsTxt.append("[").append(i).append("] KEY=").append(rc.externalKey())
+                            .append(" | SOURCE=").append(rc.source())
+                            .append(" | AUTHOR=").append(rc.authorName())
+                            .append(" | TITLE=").append(rc.title())
+                            .append(" | TEXT=").append(snippet(rc.text(), 360))
+                            .append("\n");
                 }
+
+                JsonNode res = groq.generateStructuredJson(sys, itemsTxt.toString());
+                JsonNode items = res.path("items");
+                if (items.isArray()) {
+                    for (JsonNode it : items) {
+                        String key = it.path("key").asText("");
+                        if (key.isBlank()) continue;
+                        out.put(key, new ClassifiedIntent(
+                                it.path("isSeeker").asBoolean(true),
+                                it.path("contactName").asText("").trim(),
+                                it.path("phone").asText("").trim(),
+                                it.path("email").asText("").trim(),
+                                normalizeBhk(it.path("bhkType").asText("OTHER")),
+                                normalizeIntent(it.path("intentType").asText("RENT")),
+                                it.path("area").asText(city),
+                                it.path("budget").asText(""),
+                                Math.max(10, Math.min(100, it.path("urgencyScore").asInt(65))),
+                                it.path("summary").asText(""),
+                                it.path("outreachDraft").asText("").trim()
+                        ));
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("Groq classification chunk fallback to regex parser: {}", e.getMessage());
             }
-        } catch (Exception e) {
-            log.debug("Groq classification fallback to regex parser: {}", e.getMessage());
         }
         return out;
     }
@@ -597,19 +644,28 @@ public class TorontoLeadScraperService {
         String cleanText = stripUrls(rc.title() + " " + rc.text());
         String lower = cleanText.toLowerCase(Locale.ROOT);
         boolean seekerSignals = lower.contains("looking for") || lower.contains("searching")
-                || lower.contains("need a ") || lower.contains("want to buy") || lower.contains("iso ")
-                || lower.contains("moving to toronto") || lower.contains("anyone renting")
-                || lower.contains("apartment hunt") || lower.contains("condo search");
+                || lower.contains("need a ") || lower.contains("want to buy") || lower.contains("looking to buy")
+                || lower.contains("buying a ") || lower.contains("first time") || lower.contains("fthb")
+                || lower.contains("house hunting") || lower.contains("pre-approval") || lower.contains("preapproval")
+                || lower.contains("down payment") || lower.contains("realtor recommendation") || lower.contains("choose the right realtor")
+                || lower.contains("iso ") || lower.contains("moving to toronto") || lower.contains("anyone renting")
+                || lower.contains("apartment hunt") || lower.contains("condo search") || lower.contains("buy a condo")
+                || lower.contains("buy a home") || lower.contains("buy a house");
         boolean isSeeker = seekerSignals && !looksLikeListingOrAgentAd(lower);
 
         String bhk = "OTHER";
-        if (lower.matches(".*\\b(3\\s*bhk|3\\s*br|3\\s*bed|three\\s*bed).*")) bhk = "3BHK";
+        if (lower.matches(".*\\b(3\\s*bhk|3\\s*br|3\\s*bed|three\\s*bed|detached|townhouse|townhome|freehold).*")) bhk = "3BHK";
         else if (lower.matches(".*\\b(2\\s*bhk|2\\s*br|2\\s*bed|two\\s*bed|2\\+1).*")) bhk = "2BHK";
         else if (lower.matches(".*\\b(1\\s*bhk|1\\s*br|1\\s*bed|one\\s*bed|1\\+1).*")) bhk = "1BHK";
         else if (lower.contains("studio") || lower.contains("bachelor")) bhk = "STUDIO";
 
-        String intent = (lower.contains("buy") || lower.contains("purchase") || lower.contains("mortgage") || lower.contains("down payment"))
-                ? "BUY" : "RENT";
+        boolean hasBuy = lower.contains("buy") || lower.contains("purchase") || lower.contains("first time")
+                || lower.contains("fthb") || lower.contains("mortgage") || lower.contains("down payment")
+                || lower.contains("pre-approval") || lower.contains("preapproval") || lower.contains("freehold")
+                || lower.contains("house hunting") || lower.contains("cash back");
+        boolean hasRentOnly = (lower.contains("rent") || lower.contains("tenant") || lower.contains("lease") || lower.contains("roommate"))
+                && !lower.contains("instead of renting") && !lower.contains("rent again or buy");
+        String intent = (hasBuy && !hasRentOnly) || lower.contains("instead of renting") ? "BUY" : "RENT";
 
         String area = "Toronto";
         for (String a : TORONTO_AREAS) {
@@ -662,6 +718,10 @@ public class TorontoLeadScraperService {
         String l = safe(url).toLowerCase(Locale.ROOT);
         if (l.contains("facebook.com") || l.contains("fb.com")) return "Facebook";
         if (l.contains("reddit.com")) return "Reddit";
+        if (l.contains("redflagdeals.com")) return "RedFlagDeals";
+        if (l.contains("urbantoronto.ca")) return "UrbanToronto";
+        if (l.contains("x.com") || l.contains("twitter.com")) return "X / Twitter";
+        if (l.contains("quora.com")) return "Quora";
         if (l.contains("linkedin.com")) return "LinkedIn";
         if (l.contains("kijiji.ca")) return "Kijiji Canada";
         return "Web / Toronto";
@@ -672,6 +732,10 @@ public class TorontoLeadScraperService {
         if (lower.contains("reddit.com/user/")) {
             Matcher m = Pattern.compile("reddit\\.com/user/([^/?#]+)", Pattern.CASE_INSENSITIVE).matcher(link);
             if (m.find()) return "u/" + m.group(1);
+        }
+        if (lower.contains("x.com/") || lower.contains("twitter.com/")) {
+            Matcher m = Pattern.compile("(?:x|twitter)\\.com/([A-Za-z0-9_]+)/status/", Pattern.CASE_INSENSITIVE).matcher(link);
+            if (m.find()) return "@" + m.group(1);
         }
         if (lower.contains("facebook.com")) {
             if (title != null && title.contains("| Facebook")) {
@@ -704,7 +768,10 @@ public class TorontoLeadScraperService {
         return l.contains("mls#") || l.contains("book a private showing")
                 || l.contains("dm to schedule a viewing") || l.contains("listing agent")
                 || l.contains("lease assignment available") || l.contains("[for rent]")
-                || l.contains("available immediately for rent");
+                || l.contains("available immediately for rent") || l.contains("sales representative")
+                || l.contains("realtor®") || l.contains("check out this") || l.contains("6 costly mistakes")
+                || l.contains("gta 6") || l.contains("grand theft auto") || l.contains("google pixel")
+                || l.contains("gift card") || l.contains("friday buy/sell/ad");
     }
 
     private static String buildRedditSearchQuery(Set<String> bhkSet, String intentFilter) {

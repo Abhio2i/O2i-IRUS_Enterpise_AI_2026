@@ -28,10 +28,10 @@ public class LeadScraperConfig {
     private String intentType = "ALL";
 
     @Column(length = 500)
-    private String subreddits = "TorontoRenting,torontorealestate,TorontoHousing,askTO";
+    private String subreddits = "TorontoRealEstate,RealEstateCanada,PersonalFinanceCanada,TorontoRenting,askTO,MortgagesCanada";
 
     @Column(name = "custom_keywords", length = 500)
-    private String customKeywords = "condo,apartment,townhouse,Downtown Toronto,North York";
+    private String customKeywords = "condo,townhouse,detached,first time buyer,apartment,Downtown Toronto,North York,Mississauga";
 
     @Column(name = "auto_save_to_crm", nullable = false)
     private boolean autoSaveToCrm = true;

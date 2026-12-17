@@ -82,6 +82,8 @@ public class LeadScraperController {
         long count1 = all.stream().filter(s -> "1BHK".equals(s.getBhkType())).count();
         long count2 = all.stream().filter(s -> "2BHK".equals(s.getBhkType())).count();
         long count3 = all.stream().filter(s -> "3BHK".equals(s.getBhkType())).count();
+        long buyCount = all.stream().filter(s -> "BUY".equalsIgnoreCase(s.getIntentType()) || "INVEST".equalsIgnoreCase(s.getIntentType())).count();
+        long rentCount = all.stream().filter(s -> "RENT".equalsIgnoreCase(s.getIntentType())).count();
         long hot = all.stream().filter(s -> "HOT".equals(s.getStatus())).count();
         long synced = all.stream().filter(ScrapedLead::isSavedToCrm).count();
 
@@ -99,14 +101,16 @@ public class LeadScraperController {
                 .toList();
 
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("stats", Map.of(
-                "total", all.size(),
-                "bhk1", count1,
-                "bhk2", count2,
-                "bhk3", count3,
-                "hot", hot,
-                "syncedToCrm", synced
-        ));
+        Map<String, Object> stats = new LinkedHashMap<>();
+        stats.put("total", all.size());
+        stats.put("bhk1", count1);
+        stats.put("bhk2", count2);
+        stats.put("bhk3", count3);
+        stats.put("buy", buyCount);
+        stats.put("rent", rentCount);
+        stats.put("hot", hot);
+        stats.put("syncedToCrm", synced);
+        out.put("stats", stats);
         out.put("items", filtered);
         return out;
     }
