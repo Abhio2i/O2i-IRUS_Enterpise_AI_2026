@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Radar, Search, Download, RefreshCw, Loader2, ExternalLink, CheckCircle2,
   AlertCircle, Trash2, UserPlus, Home, MapPin, DollarSign, Flame, Clock,
@@ -16,6 +16,7 @@ import {
   downloadScrapedLeadsCsv,
   copyTextToClipboard,
 } from '../../services/apiClient';
+import { PaginationBar } from './PaginationBar';
 
 const BHK_OPTIONS = ['1BHK', '2BHK', '3BHK', 'STUDIO'];
 
@@ -123,11 +124,13 @@ export const LeadScraperPage = () => {
   const [savingCfg, setSavingCfg] = useState(false);
   const [syncingAll, setSyncingAll] = useState(false);
 
-  // Filters & Sorting
+  // Filters, Sorting & Pagination
   const [bhkFilter, setBhkFilter] = useState('ALL');
   const [intentFilter, setIntentFilter] = useState('ALL');
   const [sortBy, setSortBy] = useState('NEWEST');
   const [searchQ, setSearchQ] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(12);
 
   // Config draft fields
   const [city, setCity] = useState('Toronto, Canada');
@@ -160,7 +163,7 @@ export const LeadScraperPage = () => {
     });
   };
 
-  const loadAll = async () => {
+  const loadAll = async (syncConfigFields = true) => {
     setLoading(true);
     try {
       const [cfg, res] = await Promise.all([
@@ -169,13 +172,17 @@ export const LeadScraperPage = () => {
       ]);
       if (cfg) {
         setConfig(cfg);
-        setCity(cfg.city || 'Toronto, Canada');
-        const arr = (cfg.bhkTypes || '1BHK,2BHK,3BHK').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
-        if (arr.length > 0) setSelectedBhks(arr);
-        setIntentType(cfg.intentType || 'ALL');
-        setSubreddits(cfg.subreddits || 'TorontoRealEstate,RealEstateCanada,PersonalFinanceCanada,TorontoRenting,askTO,MortgagesCanada');
-        setAutoSaveToCrm(cfg.autoSaveToCrm !== false);
-        setAutoEnabled(Boolean(cfg.enabled));
+        if (syncConfigFields) {
+          setCity(cfg.city || 'Toronto, Canada');
+          const arr = (cfg.bhkTypes || '1BHK,2BHK,3BHK').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
+          if (arr.length > 0) setSelectedBhks(arr);
+          const cfgIntent = cfg.intentType || 'ALL';
+          setIntentType(cfgIntent);
+          setIntentFilter(cfgIntent);
+          setSubreddits(cfg.subreddits || 'TorontoRealEstate,RealEstateCanada,PersonalFinanceCanada,TorontoRenting,askTO,MortgagesCanada');
+          setAutoSaveToCrm(cfg.autoSaveToCrm !== false);
+          setAutoEnabled(Boolean(cfg.enabled));
+        }
       }
       const list = Array.isArray(res?.items) ? res.items : [];
       setStats(res?.stats || { total: 0, bhk1: 0, bhk2: 0, bhk3: 0, hot: 0, syncedToCrm: 0 });
@@ -201,8 +208,54 @@ export const LeadScraperPage = () => {
   };
 
   useEffect(() => {
-    loadAll();
+    loadAll(true);
   }, []);
+
+  useEffect(() => {
+    setPage(1);
+  }, [bhkFilter, intentFilter, sortBy, searchQ, pageSize]);
+
+  const processedItems = useMemo(() => {
+    const q = searchQ.trim().toLowerCase();
+    const list = items.filter((it) => {
+      if (bhkFilter !== 'ALL' && (it.bhkType || '').toUpperCase() !== bhkFilter) return false;
+      const itIntent = (it.intentType || '').toUpperCase();
+      if (intentFilter === 'BUY') {
+        if (itIntent !== 'BUY' && itIntent !== 'INVEST') return false;
+      } else if (intentFilter !== 'ALL' && itIntent !== intentFilter) {
+        return false;
+      }
+      if (q) {
+        const hay = `${it.title || ''} ${it.snippet || ''} ${it.city || ''} ${it.authorName || ''} ${it.budget || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (sortBy === 'NEWEST') return list;
+    const isBuy = (it) => {
+      const t = (it.intentType || '').toUpperCase();
+      return t === 'BUY' || t === 'INVEST';
+    };
+    return [...list].sort((a, b) => {
+      if (sortBy === 'BUY_FIRST') {
+        const diff = (isBuy(a) ? 0 : 1) - (isBuy(b) ? 0 : 1);
+        if (diff !== 0) return diff;
+      } else if (sortBy === 'RENT_FIRST') {
+        const aRent = (a.intentType || '').toUpperCase() === 'RENT' ? 0 : 1;
+        const bRent = (b.intentType || '').toUpperCase() === 'RENT' ? 0 : 1;
+        if (aRent !== bRent) return aRent - bRent;
+      }
+      return (b.urgencyScore ?? 0) - (a.urgencyScore ?? 0);
+    });
+  }, [items, bhkFilter, intentFilter, searchQ, sortBy]);
+
+  const totalPages = Math.max(1, Math.ceil(processedItems.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedItems = useMemo(
+    () => processedItems.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [processedItems, safePage, pageSize]
+  );
 
   const toggleBhkChip = (b) => {
     setSelectedBhks((prev) => (prev.includes(b) ? prev.filter((x) => x !== b) : [...prev, b]));
@@ -239,7 +292,8 @@ export const LeadScraperPage = () => {
         autoSaveToCrm,
         clearExisting,
       });
-      await loadAll();
+      await loadAll(false);
+      setPage(1);
       showMsg(res?.summary || 'Toronto lead scan completed.');
     } catch (e) {
       showMsg(e.message || 'Scan failed', true);
@@ -537,7 +591,7 @@ export const LeadScraperPage = () => {
               onChange={(e) => { setSearchQ(e.target.value); loadResultsOnly(bhkFilter, intentFilter, e.target.value, sortBy); }}
             />
           </div>
-          <button type="button" className="btn btn-xs btn-ghost" onClick={loadAll}>
+          <button type="button" className="btn btn-xs btn-ghost" onClick={() => loadAll(false)}>
             <RefreshCw size={12} />
           </button>
         </div>
@@ -546,17 +600,20 @@ export const LeadScraperPage = () => {
       {/* Results List */}
       {loading ? (
         <div className="card" style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>Loading Toronto prospects...</div>
-      ) : items.length === 0 ? (
+      ) : processedItems.length === 0 ? (
         <div className="card" style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>
           <Radar size={32} style={{ opacity: 0.45, marginBottom: 8 }} />
-          <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 6 }}>No Scraped Prospects Yet</div>
+          <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 6 }}>No Matching Prospects</div>
           <div style={{ fontSize: 13 }}>
-            Click <strong>Scan Toronto Leads Now</strong> above to pull live 1BHK / 2BHK / 3BHK seekers from Reddit, Facebook, LinkedIn &amp; Web.
+            {items.length === 0
+              ? <>Click <strong>Scan Toronto Leads Now</strong> above to pull live Buy &amp; Rent seekers from Reddit, Facebook, RedFlagDeals, UrbanToronto, X &amp; Kijiji.</>
+              : 'No prospects match the active Buy/Rent, BHK, or search filter. Try resetting filters above.'}
           </div>
         </div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(400px, 1fr))', gap: 14 }}>
-          {items.map((item) => {
+        <>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(400px, 1fr))', gap: 14 }}>
+            {paginatedItems.map((item) => {
             const currentDraft = draftsById[item.id] ?? buildDefaultDraft(item);
             const target = getPlatformTarget(item, currentDraft);
             return (
@@ -712,7 +769,17 @@ export const LeadScraperPage = () => {
               </div>
             );
           })}
-        </div>
+          </div>
+          <PaginationBar
+            page={safePage}
+            pageSize={pageSize}
+            totalItems={processedItems.length}
+            onPageChange={setPage}
+            onPageSizeChange={(n) => { setPageSize(n); setPage(1); }}
+            pageSizeOptions={[12, 24, 48]}
+            itemLabel="prospects"
+          />
+        </>
       )}
     </div>
   );

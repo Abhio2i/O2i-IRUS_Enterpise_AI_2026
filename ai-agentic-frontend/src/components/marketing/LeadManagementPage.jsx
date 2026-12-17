@@ -22,6 +22,7 @@ import {
   generateLinkedInLeadDraft,
   copyTextToClipboard,
 } from '../../services/apiClient';
+import { PaginationBar } from './PaginationBar';
 
 const PIPELINE_STAGES = [
   { id: 'INITIAL_CONTACT', label: 'Initial Contact', color: '#6366f1' },
@@ -96,6 +97,8 @@ export const LeadManagementPage = () => {
   const [filterStatus, setFilterStatus] = useState('ALL');
   const [filterIntent, setFilterIntent] = useState('ALL'); // 'ALL' | 'BUY' | 'RENT'
   const [sortBy, setSortBy] = useState('NEWEST'); // 'NEWEST' | 'BUY_FIRST' | 'RENT_FIRST' | 'HOT_FIRST' | 'SCORE_DESC'
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(15);
 
   // Detail & Notifications
   const [selectedLeadId, setSelectedLeadId] = useState(null);
@@ -224,6 +227,17 @@ export const LeadManagementPage = () => {
       return (b.score ?? 0) - (a.score ?? 0);
     });
   }, [leads, filterStatus, filterIntent, filterCategory, filterChannel, searchQuery, sortBy]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [filterStatus, filterIntent, filterCategory, filterChannel, searchQuery, sortBy, pageSize]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredLeads.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedLeads = useMemo(
+    () => filteredLeads.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filteredLeads, safePage, pageSize]
+  );
 
   const selectedLead = useMemo(
     () => leads.find(l => l.id === selectedLeadId) || null,
@@ -781,6 +795,7 @@ export const LeadManagementPage = () => {
                 )}
               </div>
             ) : (
+              <>
               <div className="table-wrap" style={{ border: 'none', borderRadius: 0 }}>
                 <table className="data-table">
                   <thead>
@@ -797,7 +812,7 @@ export const LeadManagementPage = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredLeads.map(lead => {
+                    {paginatedLeads.map(lead => {
                       const sc = STATUS_CONFIG[lead.status] || STATUS_CONFIG.WARM;
                       const catObj = categoryMap[lead.categoryId];
                       const chanObj = channelMap[lead.referenceChannelId];
@@ -909,6 +924,16 @@ export const LeadManagementPage = () => {
                   </tbody>
                 </table>
               </div>
+              <PaginationBar
+                page={safePage}
+                pageSize={pageSize}
+                totalItems={filteredLeads.length}
+                onPageChange={setPage}
+                onPageSizeChange={(n) => { setPageSize(n); setPage(1); }}
+                pageSizeOptions={[15, 25, 50, 100]}
+                itemLabel="leads"
+              />
+            </>
             )}
           </div>
         ) : (
