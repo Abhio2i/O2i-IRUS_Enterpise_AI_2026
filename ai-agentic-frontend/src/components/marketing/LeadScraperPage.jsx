@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
   Radar, Search, Download, RefreshCw, Loader2, ExternalLink, CheckCircle2,
-  AlertCircle, Trash2, UserPlus, Home, MapPin, DollarSign, Flame, Clock
+  AlertCircle, Trash2, UserPlus, Home, MapPin, DollarSign, Flame, Clock,
+  Phone, Mail, MessageCircle, Copy, Sparkles, Send
 } from 'lucide-react';
 import {
   getLeadScraperConfig,
@@ -10,16 +11,77 @@ import {
   listScrapedLeads,
   saveScrapedLeadToCrm,
   saveAllScrapedLeadsToCrm,
+  generateLeadScraperDraft,
   deleteScrapedLead,
   downloadScrapedLeadsCsv,
+  copyTextToClipboard,
 } from '../../services/apiClient';
 
 const BHK_OPTIONS = ['1BHK', '2BHK', '3BHK', 'STUDIO'];
+
+const buildDefaultDraft = (item) => {
+  if (item.outreachDraft && item.outreachDraft.trim()) return item.outreachDraft;
+  const rawName = (item.authorName || '').trim();
+  const greet = rawName && !rawName.startsWith('u/') && !rawName.includes('.') ? rawName.split('(')[0].trim() : 'there';
+  const unit = item.bhkType && item.bhkType !== 'OTHER' ? `${item.bhkType} condo/apartment` : 'Toronto home';
+  const action = item.intentType === 'BUY' ? 'buy' : 'rent';
+  const area = item.city || 'Toronto';
+  const budgetTxt = item.budget ? ` around ${item.budget}` : '';
+  return `Hi ${greet}, I saw your post looking to ${action} a ${unit} in ${area}${budgetTxt}. I'm with RE/MAX Toronto and can share matching listings right away — let me know if you'd like details!`;
+};
+
+const getPlatformTarget = (item, draftMsg) => {
+  const url = (item.authorProfileUrl || item.sourceUrl || '').trim();
+  const lower = `${item.source || ''} ${url}`.toLowerCase();
+
+  if (lower.includes('facebook.com') || lower.includes('fb.com')) {
+    return {
+      platform: 'Facebook',
+      btnLabel: 'Copy AI Msg & Open Facebook ↗',
+      color: '#1877f2',
+      openUrl: item.authorProfileUrl || item.sourceUrl,
+      toast: 'AI message copied! Paste (Ctrl+V) in Facebook message or comment.',
+    };
+  }
+  if (lower.includes('reddit.com') || (item.authorName || '').includes('u/')) {
+    const match = (item.authorProfileUrl || item.authorName || '').match(/u\/([A-Za-z0-9_-]+)/);
+    const uname = match ? match[1] : '';
+    const redditDmUrl = uname
+      ? `https://www.reddit.com/message/compose/?to=${encodeURIComponent(uname)}&subject=${encodeURIComponent(`RE/MAX Toronto · ${item.bhkType || ''} ${item.city || ''}`)}&message=${encodeURIComponent(draftMsg || '')}`
+      : (item.sourceUrl || item.authorProfileUrl);
+    return {
+      platform: 'Reddit',
+      btnLabel: uname ? `Copy & Reddit DM (u/${uname}) ↗` : 'Copy Msg & Open Reddit ↗',
+      color: '#ff4500',
+      openUrl: redditDmUrl,
+      toast: uname ? `AI message copied & pre-filled for Reddit DM to u/${uname}!` : 'AI message copied! Paste on Reddit post.',
+    };
+  }
+  if (lower.includes('linkedin.com')) {
+    return {
+      platform: 'LinkedIn',
+      btnLabel: 'Copy AI Msg & Open LinkedIn ↗',
+      color: '#0a66c2',
+      openUrl: item.authorProfileUrl || item.sourceUrl,
+      toast: 'AI message copied! Paste in LinkedIn message or comment.',
+    };
+  }
+  return {
+    platform: item.source || 'Website',
+    btnLabel: 'Copy AI Msg & Open Website ↗',
+    color: '#2563eb',
+    openUrl: item.sourceUrl || item.authorProfileUrl,
+    toast: 'AI message copied! Paste on the opened website.',
+  };
+};
 
 export const LeadScraperPage = () => {
   const [config, setConfig] = useState(null);
   const [stats, setStats] = useState({ total: 0, bhk1: 0, bhk2: 0, bhk3: 0, hot: 0, syncedToCrm: 0 });
   const [items, setItems] = useState([]);
+  const [draftsById, setDraftsById] = useState({});
+  const [regenId, setRegenId] = useState('');
+
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [savingCfg, setSavingCfg] = useState(false);
@@ -51,6 +113,16 @@ export const LeadScraperPage = () => {
     }
   };
 
+  const syncDraftState = (list) => {
+    setDraftsById((prev) => {
+      const next = { ...prev };
+      list.forEach((it) => {
+        if (!next[it.id]) next[it.id] = buildDefaultDraft(it);
+      });
+      return next;
+    });
+  };
+
   const loadAll = async () => {
     setLoading(true);
     try {
@@ -68,8 +140,10 @@ export const LeadScraperPage = () => {
         setAutoSaveToCrm(cfg.autoSaveToCrm !== false);
         setAutoEnabled(Boolean(cfg.enabled));
       }
+      const list = Array.isArray(res?.items) ? res.items : [];
       setStats(res?.stats || { total: 0, bhk1: 0, bhk2: 0, bhk3: 0, hot: 0, syncedToCrm: 0 });
-      setItems(Array.isArray(res?.items) ? res.items : []);
+      setItems(list);
+      syncDraftState(list);
     } catch (e) {
       showMsg(e.message || 'Could not load lead finder data', true);
     } finally {
@@ -80,8 +154,10 @@ export const LeadScraperPage = () => {
   const loadResultsOnly = async (bhk = bhkFilter, intent = intentFilter, q = searchQ) => {
     try {
       const res = await listScrapedLeads({ bhk, intent, q });
+      const list = Array.isArray(res?.items) ? res.items : [];
       setStats(res?.stats || stats);
-      setItems(Array.isArray(res?.items) ? res.items : []);
+      setItems(list);
+      syncDraftState(list);
     } catch (e) {
       showMsg(e.message || 'Failed filtering results', true);
     }
@@ -132,6 +208,40 @@ export const LeadScraperPage = () => {
     } finally {
       setScanning(false);
     }
+  };
+
+  const handleRegenerateDraft = async (item) => {
+    setRegenId(item.id);
+    try {
+      const updated = await generateLeadScraperDraft(item.id, { regenerate: true });
+      setItems((prev) => prev.map((it) => (it.id === item.id ? updated : it)));
+      if (updated?.outreachDraft) {
+        setDraftsById((prev) => ({ ...prev, [item.id]: updated.outreachDraft }));
+      }
+      showMsg('Fresh AI outreach message generated!');
+    } catch (e) {
+      showMsg(e.message || 'Could not regenerate AI draft', true);
+    } finally {
+      setRegenId('');
+    }
+  };
+
+  const handleCopyAndOpenPlatform = async (item) => {
+    const msg = draftsById[item.id] ?? buildDefaultDraft(item);
+    await copyTextToClipboard(msg);
+    const target = getPlatformTarget(item, msg);
+    if (target.openUrl) {
+      window.open(target.openUrl, '_blank', 'noopener');
+    }
+    showMsg(target.toast);
+  };
+
+  const handleOpenWhatsApp = async (item) => {
+    const msg = draftsById[item.id] ?? buildDefaultDraft(item);
+    await copyTextToClipboard(msg);
+    const digits = (item.contactPhone || '').replace(/[^0-9]/g, '');
+    const waNum = digits.length === 10 ? `1${digits}` : digits;
+    window.open(`https://wa.me/${waNum}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
   };
 
   const handleSaveOne = async (id) => {
@@ -191,7 +301,7 @@ export const LeadScraperPage = () => {
           <div className="page-tag">Marketing · Real Estate Intent Scraper (Option A)</div>
           <h2 style={{ margin: '4px 0 6px' }}>Toronto Lead Finder (1BHK / 2BHK / 3BHK)</h2>
           <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
-            Finds Toronto (Canada) buyers &amp; renters actively searching for 1BHK/1BR, 2BHK/2BR, and 3BHK condos/apartments via Reddit + Google/SerpAPI + Groq AI classification.
+            Extracts name, phone/email (when shared in post), BHK &amp; budget from Reddit, Facebook, LinkedIn &amp; Kijiji — plus 1-click AI draft copy &amp; direct profile/DM open.
           </p>
         </div>
 
@@ -256,7 +366,7 @@ export const LeadScraperPage = () => {
           <div style={{ fontSize: 13.5, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 7 }}>
             <Home size={15} color="#2563eb" /> Target Configuration (Toronto, GTA)
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14, fontSize: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, fontSize: 12, flexWrap: 'wrap' }}>
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontWeight: 700, color: autoEnabled ? '#16a34a' : 'var(--text-secondary)' }}>
               <input type="checkbox" checked={autoEnabled} onChange={(e) => setAutoEnabled(e.target.checked)} />
               Auto-Scan Every 6h ({autoEnabled ? 'ON' : 'OFF'})
@@ -352,7 +462,7 @@ export const LeadScraperPage = () => {
             <input
               className="input"
               style={{ paddingLeft: 28, width: 230, fontSize: 12 }}
-              placeholder="Filter area, budget, user..."
+              placeholder="Filter area, budget, name..."
               value={searchQ}
               onChange={(e) => { setSearchQ(e.target.value); loadResultsOnly(bhkFilter, intentFilter, e.target.value); }}
             />
@@ -371,77 +481,158 @@ export const LeadScraperPage = () => {
           <Radar size={32} style={{ opacity: 0.45, marginBottom: 8 }} />
           <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 6 }}>No Scraped Prospects Yet</div>
           <div style={{ fontSize: 13 }}>
-            Click <strong>Scan Toronto Leads Now</strong> above to pull live 1BHK / 2BHK / 3BHK seekers from Toronto communities and save them to Lead Management.
+            Click <strong>Scan Toronto Leads Now</strong> above to pull live 1BHK / 2BHK / 3BHK seekers from Reddit, Facebook, LinkedIn &amp; Web.
           </div>
         </div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))', gap: 14 }}>
-          {items.map((item) => (
-            <div key={item.id} className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 10, borderTop: `3px solid ${item.status === 'HOT' ? '#ea580c' : '#2563eb'}` }}>
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
-                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: 10.5, fontWeight: 800, padding: '2px 8px', borderRadius: 99, background: 'rgba(37,99,235,0.12)', color: '#2563eb' }}>
-                      {item.bhkType}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(400px, 1fr))', gap: 14 }}>
+          {items.map((item) => {
+            const currentDraft = draftsById[item.id] ?? buildDefaultDraft(item);
+            const target = getPlatformTarget(item, currentDraft);
+            return (
+              <div key={item.id} className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 10, borderTop: `3px solid ${item.status === 'HOT' ? '#ea580c' : target.color}` }}>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: 10.5, fontWeight: 800, padding: '2px 8px', borderRadius: 99, background: 'rgba(37,99,235,0.12)', color: '#2563eb' }}>
+                        {item.bhkType}
+                      </span>
+                      <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: 'rgba(124,58,237,0.12)', color: '#7c3aed' }}>
+                        {item.intentType}
+                      </span>
+                      {item.status === 'HOT' && (
+                        <span style={{ fontSize: 10.5, fontWeight: 800, padding: '2px 8px', borderRadius: 99, background: 'rgba(234,88,12,0.14)', color: '#ea580c', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                          <Flame size={10} /> HOT ({item.urgencyScore})
+                        </span>
+                      )}
+                    </div>
+                    <span style={{ fontSize: 11, fontWeight: 700, color: target.color }}>{item.source}</span>
+                  </div>
+
+                  {/* Prospect Identity + Contact Pills */}
+                  <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--text-primary)', marginBottom: 3 }}>
+                    {item.authorName || 'Toronto Seeker'}
+                  </div>
+                  <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
+                    {item.title}
+                  </div>
+                  <p style={{ margin: '0 0 8px', fontSize: 12, lineHeight: 1.5, color: 'var(--text-muted)' }}>
+                    {item.snippet}
+                  </p>
+
+                  {/* Location, Budget, Phone, Email */}
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: 11.5, marginBottom: 10 }}>
+                    <span style={{ padding: '3px 8px', borderRadius: 6, background: 'var(--bg-hover)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <MapPin size={11} /> {item.city || 'Toronto'}
                     </span>
-                    <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: 'rgba(124,58,237,0.12)', color: '#7c3aed' }}>
-                      {item.intentType}
-                    </span>
-                    {item.status === 'HOT' && (
-                      <span style={{ fontSize: 10.5, fontWeight: 800, padding: '2px 8px', borderRadius: 99, background: 'rgba(234,88,12,0.14)', color: '#ea580c', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                        <Flame size={10} /> HOT ({item.urgencyScore})
+                    {item.budget && (
+                      <span style={{ padding: '3px 8px', borderRadius: 6, background: 'rgba(34,197,94,0.1)', color: '#16a34a', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <DollarSign size={11} /> {item.budget}
                       </span>
                     )}
+                    {item.contactPhone ? (
+                      <a href={`tel:${item.contactPhone}`} style={{ padding: '3px 8px', borderRadius: 6, background: 'rgba(37,99,235,0.12)', color: '#2563eb', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <Phone size={11} /> {item.contactPhone}
+                      </a>
+                    ) : (
+                      <span style={{ padding: '3px 8px', borderRadius: 6, background: 'var(--bg-hover)', color: 'var(--text-muted)', fontSize: 11 }}>
+                        No phone in post · Direct {target.platform} ID ready
+                      </span>
+                    )}
+                    {item.contactEmail && (
+                      <a
+                        href={`mailto:${item.contactEmail}?subject=${encodeURIComponent(`RE/MAX Toronto · ${item.bhkType}`)}&body=${encodeURIComponent(currentDraft)}`}
+                        style={{ padding: '3px 8px', borderRadius: 6, background: 'rgba(124,58,237,0.12)', color: '#7c3aed', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                      >
+                        <Mail size={11} /> {item.contactEmail}
+                      </a>
+                    )}
                   </div>
-                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{item.source}</span>
+
+                  {/* Editable AI Outreach Draft Box */}
+                  <div style={{ background: 'var(--bg-hover)', padding: 10, borderRadius: 8, border: '1px solid var(--border-default)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
+                      <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <Sparkles size={11} color="#7c3aed" /> AI Outreach Draft (Auto-Copied on Click)
+                      </span>
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-ghost"
+                          onClick={async () => { await copyTextToClipboard(currentDraft); showMsg('AI draft copied!'); }}
+                          title="Copy draft text"
+                        >
+                          <Copy size={10} /> Copy
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-ghost"
+                          onClick={() => handleRegenerateDraft(item)}
+                          disabled={regenId === item.id}
+                          title="Regenerate with Groq AI"
+                        >
+                          {regenId === item.id ? <Loader2 size={10} className="spin" /> : <Sparkles size={10} />} AI Rewrite
+                        </button>
+                      </div>
+                    </div>
+                    <textarea
+                      className="input"
+                      rows={3}
+                      style={{ fontSize: 12, lineHeight: 1.45, width: '100%' }}
+                      value={currentDraft}
+                      onChange={(e) => setDraftsById((prev) => ({ ...prev, [item.id]: e.target.value }))}
+                    />
+                  </div>
                 </div>
 
-                <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 4 }}>
-                  {item.authorName || 'Toronto Seeker'} · <span style={{ fontWeight: 500, fontSize: 12, color: 'var(--text-secondary)' }}>{item.title}</span>
-                </div>
-
-                <p style={{ margin: '6px 0 10px', fontSize: 12.5, lineHeight: 1.5, color: 'var(--text-secondary)' }}>
-                  {item.snippet}
-                </p>
-
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 11.5, color: 'var(--text-muted)' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                    <MapPin size={11} /> {item.city || 'Toronto'}
-                  </span>
-                  {item.budget && (
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#16a34a', fontWeight: 700 }}>
-                      <DollarSign size={11} /> {item.budget}
-                    </span>
-                  )}
-                  {item.contactEmail && <span>{item.contactEmail}</span>}
-                  {item.contactPhone && <span>{item.contactPhone}</span>}
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 10, borderTop: '1px solid var(--border-default)', gap: 6 }}>
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                  {item.savedToCrm ? (
-                    <span style={{ fontSize: 11, fontWeight: 700, color: '#16a34a', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      <CheckCircle2 size={12} /> In Lead Management
-                    </span>
-                  ) : (
-                    <button type="button" className="btn btn-xs btn-solid" style={{ background: '#2563eb', color: '#fff', border: 'none' }} onClick={() => handleSaveOne(item.id)}>
-                      <UserPlus size={11} /> Save to Leads
+                {/* Card Footer: 1-Click Copy & Open Facebook/Reddit/Website + WhatsApp + Save Lead */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 10, borderTop: '1px solid var(--border-default)', gap: 6, flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-solid"
+                      style={{ background: target.color, color: '#fff', border: 'none' }}
+                      onClick={() => handleCopyAndOpenPlatform(item)}
+                    >
+                      <Send size={11} /> {target.btnLabel}
                     </button>
-                  )}
-                  {item.sourceUrl && (
-                    <a className="btn btn-xs btn-ghost" href={item.sourceUrl} target="_blank" rel="noreferrer">
-                      <ExternalLink size={11} /> Post
-                    </a>
-                  )}
-                </div>
 
-                <button type="button" className="btn btn-xs btn-ghost" style={{ color: '#dc2626', padding: 4 }} onClick={() => handleDelete(item.id)}>
-                  <Trash2 size={12} />
-                </button>
+                    {item.contactPhone && (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-solid"
+                        style={{ background: '#16a34a', color: '#fff', border: 'none' }}
+                        onClick={() => handleOpenWhatsApp(item)}
+                      >
+                        <MessageCircle size={11} /> WhatsApp
+                      </button>
+                    )}
+
+                    {item.sourceUrl && (
+                      <a className="btn btn-xs btn-ghost" href={item.sourceUrl} target="_blank" rel="noreferrer" title="Open original post">
+                        <ExternalLink size={11} /> Post
+                      </a>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    {item.savedToCrm ? (
+                      <span style={{ fontSize: 11, fontWeight: 700, color: '#16a34a', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                        <CheckCircle2 size={12} /> In Leads
+                      </span>
+                    ) : (
+                      <button type="button" className="btn btn-xs btn-ghost" onClick={() => handleSaveOne(item.id)}>
+                        <UserPlus size={11} /> Add Lead
+                      </button>
+                    )}
+                    <button type="button" className="btn btn-xs btn-ghost" style={{ color: '#dc2626', padding: 4 }} onClick={() => handleDelete(item.id)}>
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

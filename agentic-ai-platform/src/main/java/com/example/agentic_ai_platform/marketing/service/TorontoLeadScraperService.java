@@ -49,7 +49,8 @@ public class TorontoLeadScraperService {
     private static final Logger log = LoggerFactory.getLogger(TorontoLeadScraperService.class);
 
     private static final Pattern EMAIL_RX = Pattern.compile("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}");
-    private static final Pattern PHONE_RX = Pattern.compile("(?:\\+?1[-.\\s]?)?\\(?\\d{3}\\)?[-.\\s]\\d{3}[-.\\s]\\d{4}");
+    private static final Pattern PHONE_RX = Pattern.compile("(?:\\+?1[-.\\s]?)?\\(?\\d{3}\\)?[-.\\s]\\d{3}[-.\\s]\\d{4}|\\b(?:416|647|437|905|289|365|519|613|226|705)[-.\\s]?\\d{3}[-.\\s]?\\d{4}\\b");
+    private static final Pattern NAME_INTRO_RX = Pattern.compile("(?:i['’]m|i am|my name is|this is|call me|thanks,|regards,)\\s+([A-Z][a-z]{2,20}(?:\\s+[A-Z][a-z]{2,20})?)");
     private static final Pattern BUDGET_RX = Pattern.compile("\\$\\s?[0-9][0-9,]*(?:\\.[0-9]+)?\\s*[kKmM]?(?:/mo|/month)?");
 
     private static final List<String> TORONTO_AREAS = List.of(
@@ -71,12 +72,16 @@ public class TorontoLeadScraperService {
 
     private record ClassifiedIntent(
             boolean isSeeker,
+            String contactName,
+            String phone,
+            String email,
             String bhkType,
             String intentType,
             String area,
             String budget,
             int urgencyScore,
-            String summary
+            String summary,
+            String outreachDraft
     ) {}
 
     private final ScrapedLeadRepository scrapedRepo;
@@ -209,19 +214,28 @@ public class TorontoLeadScraperService {
                     continue;
                 }
 
+                String combinedCleanText = stripUrls(rc.title() + " " + rc.text());
+                String resolvedPhone = hasText(ci.phone()) ? ci.phone().trim() : extractFirst(PHONE_RX, combinedCleanText);
+                String resolvedEmail = hasText(ci.email()) ? ci.email().trim() : extractFirst(EMAIL_RX, combinedCleanText);
+                String resolvedName = resolveBestName(ci.contactName(), rc.authorName(), combinedCleanText);
+                String areaResolved = hasText(ci.area()) ? ci.area().trim() : city;
+
                 ScrapedLead entity = new ScrapedLead(UUID.randomUUID(), tenantId, rc.externalKey(), rc.source(), rc.title());
                 entity.setSourceUrl(rc.sourceUrl());
-                entity.setAuthorName(rc.authorName());
+                entity.setAuthorName(resolvedName);
                 entity.setAuthorProfileUrl(rc.authorProfileUrl());
-                entity.setContactEmail(extractFirst(EMAIL_RX, rc.title() + " " + rc.text()));
-                entity.setContactPhone(extractFirst(PHONE_RX, rc.title() + " " + rc.text()));
+                entity.setContactEmail(resolvedEmail);
+                entity.setContactPhone(resolvedPhone);
                 entity.setSnippet(ci.summary().isBlank() ? snippet(rc.text(), 450) : ci.summary());
-                entity.setCity(ci.area().isBlank() ? city : ci.area());
+                entity.setCity(areaResolved);
                 entity.setBhkType(ci.bhkType());
                 entity.setIntentType(ci.intentType());
                 entity.setBudget(ci.budget());
                 entity.setUrgencyScore(ci.urgencyScore());
                 entity.setStatus(ci.urgencyScore() >= 75 ? "HOT" : (ci.urgencyScore() >= 50 ? "WARM" : "COLD"));
+                entity.setOutreachDraft(hasText(ci.outreachDraft())
+                        ? ci.outreachDraft().trim()
+                        : buildFallbackOutreachDraft(resolvedName, ci.bhkType(), ci.intentType(), areaResolved, ci.budget()));
                 entity.setPostedAt(rc.postedAt());
 
                 ScrapedLead persisted = scrapedRepo.save(entity);
@@ -291,6 +305,7 @@ public class TorontoLeadScraperService {
         StringBuilder note = new StringBuilder();
         note.append("[").append(sl.getSource()).append("] ").append(sl.getTitle());
         if (hasText(sl.getSnippet())) note.append("\n\n").append(sl.getSnippet());
+        if (hasText(sl.getOutreachDraft())) note.append("\n\nAI Outreach Draft:\n").append(sl.getOutreachDraft());
         if (hasText(sl.getSourceUrl())) note.append("\n\nPost URL: ").append(sl.getSourceUrl());
         lead.setNotes(note.toString());
 
@@ -385,53 +400,96 @@ public class TorontoLeadScraperService {
             String intentFilter,
             String customKeywords) {
         List<RawCandidate> out = new ArrayList<>();
-        try {
-            String cityNeedle = hasText(city) ? city.replace(", Canada", "").trim() : "Toronto";
-            String q = "\"looking for\" (\"1 bedroom\" OR \"1BR\" OR \"1BHK\" OR \"2 bedroom\" OR \"2BR\" OR \"2BHK\" OR \"3 bedroom\" OR \"3BR\" OR \"3BHK\") "
-                    + cityNeedle + " (condo OR apartment OR house) (site:reddit.com OR site:kijiji.ca OR site:facebook.com)";
-            if ("BUY".equals(intentFilter)) {
-                q = "(\"looking to buy\" OR \"buying\" OR \"first time buyer\") " + cityNeedle + " (condo OR bedroom OR 2BHK OR 3BHK)";
-            }
+        String cityNeedle = hasText(city) ? city.replace(", Canada", "").trim() : "Toronto";
+        String bhkQ = "(\"1 bedroom\" OR \"1BR\" OR \"1BHK\" OR \"2 bedroom\" OR \"2BR\" OR \"2BHK\" OR \"3 bedroom\" OR \"3BR\" OR \"3BHK\")";
+        String intentVerb = "BUY".equals(intentFilter)
+                ? "(\"looking to buy\" OR \"want to buy\" OR \"buying\" OR \"first time buyer\")"
+                : "(\"looking for\" OR \"searching for\" OR \"need\" OR \"rent\" OR \"looking to buy\")";
 
-            String url = "https://serpapi.com/search.json?engine=google&gl=ca&hl=en&num=20&q="
-                    + enc(q) + "&api_key=" + enc(apiKey);
+        List<String> queries = List.of(
+                intentVerb + " " + bhkQ + " " + cityNeedle + " (condo OR apartment OR house) (site:reddit.com OR site:kijiji.ca)",
+                intentVerb + " " + bhkQ + " " + cityNeedle + " (condo OR apartment OR rental) (site:facebook.com/groups OR site:facebook.com OR site:linkedin.com)"
+        );
 
-            HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-                    .timeout(Duration.ofSeconds(18))
-                    .header("Accept", "application/json")
-                    .GET()
-                    .build();
+        for (String q : queries) {
+            try {
+                String url = "https://serpapi.com/search.json?engine=google&gl=ca&hl=en&num=15&q="
+                        + enc(q) + "&api_key=" + enc(apiKey);
 
-            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
-            if (resp.statusCode() != 200) {
-                return out;
-            }
-            JsonNode organic = objectMapper.readTree(resp.body()).path("organic_results");
-            if (!organic.isArray()) return out;
+                HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                        .timeout(Duration.ofSeconds(18))
+                        .header("Accept", "application/json")
+                        .GET()
+                        .build();
 
-            for (JsonNode item : organic) {
-                String link = item.path("link").asText("").trim();
-                String title = item.path("title").asText("").trim();
-                String snippet = item.path("snippet").asText("").trim();
-                if (link.isBlank() || title.isBlank() || looksLikeListingOrAgentAd(title + " " + snippet)) {
-                    continue;
+                HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+                if (resp.statusCode() != 200) continue;
+
+                JsonNode organic = objectMapper.readTree(resp.body()).path("organic_results");
+                if (!organic.isArray()) continue;
+
+                for (JsonNode item : organic) {
+                    String link = item.path("link").asText("").trim();
+                    String title = item.path("title").asText("").trim();
+                    String snippet = item.path("snippet").asText("").trim();
+                    if (link.isBlank() || title.isBlank() || looksLikeListingOrAgentAd(title + " " + snippet)) {
+                        continue;
+                    }
+                    String platform = detectPlatformLabel(link);
+                    String author = extractWebAuthorName(link, title);
+                    String profileUrl = extractSocialProfileUrl(link);
+                    String key = "web:" + Integer.toHexString(link.hashCode());
+                    out.add(new RawCandidate(
+                            key,
+                            platform,
+                            link,
+                            author,
+                            profileUrl,
+                            title,
+                            snippet,
+                            Instant.now()
+                    ));
                 }
-                String key = "web:" + Integer.toHexString(link.hashCode());
-                out.add(new RawCandidate(
-                        key,
-                        "Google Intent (CA)",
-                        link,
-                        extractWebAuthorOrHost(link),
-                        link,
-                        title,
-                        snippet,
-                        Instant.now()
-                ));
+            } catch (Exception e) {
+                log.warn("SerpAPI real-estate scan skipped: {}", e.getMessage());
             }
-        } catch (Exception e) {
-            log.warn("SerpAPI real-estate scan skipped: {}", e.getMessage());
         }
         return out;
+    }
+
+    @Transactional
+    public ScrapedLead updateOrRegenerateDraft(UUID tenantId, UUID scrapedId, String customDraft, boolean regenerate) {
+        ScrapedLead sl = scrapedRepo.findByIdAndTenantId(scrapedId, tenantId)
+                .orElseThrow(() -> new IllegalArgumentException("Scraped lead not found"));
+
+        if (!regenerate && hasText(customDraft)) {
+            sl.setOutreachDraft(customDraft.trim());
+            return scrapedRepo.save(sl);
+        }
+
+        try {
+            String sys = "You are a helpful RE/MAX Toronto real estate advisor writing a short, warm, non-spammy outreach DM/comment reply. "
+                    + "Mention their exact BHK/bedroom preference, Toronto neighborhood, and invite them for a quick chat or curated listings link. "
+                    + "Return ONLY JSON: {\"draft\": \"2-3 concise sentences max\"}.";
+            String usr = "Prospect Name/Handle: " + safe(sl.getAuthorName()) + "\n"
+                    + "Platform: " + safe(sl.getSource()) + "\n"
+                    + "Unit Wanted: " + safe(sl.getBhkType()) + " (" + safe(sl.getIntentType()) + ")\n"
+                    + "Area: " + safe(sl.getCity()) + "\n"
+                    + "Budget: " + safe(sl.getBudget()) + "\n"
+                    + "Post Title: " + safe(sl.getTitle()) + "\n"
+                    + "Need Summary: " + safe(sl.getSnippet());
+            JsonNode json = groq.generateStructuredJson(sys, usr);
+            String draft = json.path("draft").asText("").trim();
+            if (!draft.isBlank()) {
+                sl.setOutreachDraft(draft);
+                return scrapedRepo.save(sl);
+            }
+        } catch (Exception e) {
+            log.debug("AI draft fallback for scraped lead {}: {}", scrapedId, e.getMessage());
+        }
+        sl.setOutreachDraft(buildFallbackOutreachDraft(
+                sl.getAuthorName(), sl.getBhkType(), sl.getIntentType(), sl.getCity(), sl.getBudget()));
+        return scrapedRepo.save(sl);
     }
 
     private Map<String, ClassifiedIntent> classifyBatchWithGroq(List<RawCandidate> batch, String city) {
@@ -441,15 +499,19 @@ public class TorontoLeadScraperService {
             for (int i = 0; i < batch.size(); i++) {
                 RawCandidate rc = batch.get(i);
                 itemsTxt.append("[").append(i).append("] KEY=").append(rc.externalKey())
+                        .append(" | SOURCE=").append(rc.source())
+                        .append(" | AUTHOR=").append(rc.authorName())
                         .append(" | TITLE=").append(rc.title())
-                        .append(" | TEXT=").append(snippet(rc.text(), 320))
+                        .append(" | TEXT=").append(snippet(rc.text(), 360))
                         .append("\n");
             }
 
-            String sys = "You are a Toronto (Canada) Real Estate lead qualifier. "
+            String sys = "You are a Toronto (Canada) RE/MAX real estate lead qualifier. "
                     + "For each post, decide whether the author is genuinely SEEKING a residential unit (1BHK/1BR, 2BHK/2BR, 3BHK/3BR, Studio) to RENT or BUY in " + city + ". "
-                    + "Mark isSeeker=false if it is a landlord/realtor advertising a property for rent/sale, a mortgage ad, or unrelated discussion. "
-                    + "Return ONLY JSON: {\"items\": [{\"key\": \"...\", \"isSeeker\": true/false, \"bhkType\": \"1BHK\"|\"2BHK\"|\"3BHK\"|\"STUDIO\"|\"OTHER\", \"intentType\": \"RENT\"|\"BUY\"|\"INVEST\", \"area\": \"Toronto neighborhood\", \"budget\": \"$... or empty\", \"urgencyScore\": 0-100, \"summary\": \"concise 1-sentence buyer/renter need\"}]}.";
+                    + "Mark isSeeker=false if it is a landlord/realtor advertising a property or unrelated discussion. "
+                    + "Extract any real person name, phone number, or email explicitly present in the post/title (never invent fake phone numbers or emails; leave empty if none). "
+                    + "Also write a friendly, personalized 2-sentence RE/MAX Toronto DM reply (`outreachDraft`) referencing their BHK/budget/area. "
+                    + "Return ONLY JSON: {\"items\": [{\"key\": \"...\", \"isSeeker\": true/false, \"contactName\": \"real name if mentioned or empty\", \"phone\": \"phone if present or empty\", \"email\": \"email if present or empty\", \"bhkType\": \"1BHK\"|\"2BHK\"|\"3BHK\"|\"STUDIO\"|\"OTHER\", \"intentType\": \"RENT\"|\"BUY\"|\"INVEST\", \"area\": \"Toronto neighborhood\", \"budget\": \"$... or empty\", \"urgencyScore\": 0-100, \"summary\": \"concise 1-sentence buyer/renter need\", \"outreachDraft\": \"short warm RE/MAX outreach message\"}]}.";
 
             JsonNode res = groq.generateStructuredJson(sys, itemsTxt.toString());
             JsonNode items = res.path("items");
@@ -459,12 +521,16 @@ public class TorontoLeadScraperService {
                     if (key.isBlank()) continue;
                     out.put(key, new ClassifiedIntent(
                             it.path("isSeeker").asBoolean(true),
+                            it.path("contactName").asText("").trim(),
+                            it.path("phone").asText("").trim(),
+                            it.path("email").asText("").trim(),
                             normalizeBhk(it.path("bhkType").asText("OTHER")),
                             normalizeIntent(it.path("intentType").asText("RENT")),
                             it.path("area").asText(city),
                             it.path("budget").asText(""),
                             Math.max(10, Math.min(100, it.path("urgencyScore").asInt(65))),
-                            it.path("summary").asText("")
+                            it.path("summary").asText(""),
+                            it.path("outreachDraft").asText("").trim()
                     ));
                 }
             }
@@ -475,7 +541,8 @@ public class TorontoLeadScraperService {
     }
 
     private ClassifiedIntent classifyWithRegex(RawCandidate rc) {
-        String lower = (rc.title() + " " + rc.text()).toLowerCase(Locale.ROOT);
+        String cleanText = stripUrls(rc.title() + " " + rc.text());
+        String lower = cleanText.toLowerCase(Locale.ROOT);
         boolean seekerSignals = lower.contains("looking for") || lower.contains("searching")
                 || lower.contains("need a ") || lower.contains("want to buy") || lower.contains("iso ")
                 || lower.contains("moving to toronto") || lower.contains("anyone renting")
@@ -498,9 +565,82 @@ public class TorontoLeadScraperService {
                 break;
             }
         }
-        String budget = extractFirst(BUDGET_RX, rc.title() + " " + rc.text());
-        int score = isSeeker ? (!budget.isBlank() ? 80 : 65) : 25;
-        return new ClassifiedIntent(isSeeker, bhk, intent, area, budget, score, snippet(rc.text(), 220));
+        String budget = extractFirst(BUDGET_RX, cleanText);
+        String phone = extractFirst(PHONE_RX, cleanText);
+        String email = extractFirst(EMAIL_RX, cleanText);
+        String foundName = resolveBestName("", rc.authorName(), cleanText);
+        int score = isSeeker ? (!budget.isBlank() || !phone.isBlank() ? 80 : 65) : 25;
+        String draft = buildFallbackOutreachDraft(foundName, bhk, intent, area, budget);
+        return new ClassifiedIntent(isSeeker, foundName, phone, email, bhk, intent, area, budget, score, snippet(rc.text(), 220), draft);
+    }
+
+    private static String resolveBestName(String groqName, String authorHandle, String cleanText) {
+        if (hasText(groqName) && !"unknown".equalsIgnoreCase(groqName.trim())) {
+            String g = groqName.trim();
+            if (hasText(authorHandle) && authorHandle.startsWith("u/") && !g.equalsIgnoreCase(authorHandle)) {
+                return g + " (" + authorHandle + ")";
+            }
+            return g;
+        }
+        Matcher m = NAME_INTRO_RX.matcher(cleanText);
+        if (m.find()) {
+            String introName = m.group(1).trim();
+            if (hasText(authorHandle) && authorHandle.startsWith("u/")) {
+                return introName + " (" + authorHandle + ")";
+            }
+            return introName;
+        }
+        return hasText(authorHandle) ? authorHandle : "Toronto Home Seeker";
+    }
+
+    private static String buildFallbackOutreachDraft(String name, String bhk, String intent, String area, String budget) {
+        String greetName = (hasText(name) && !name.startsWith("u/") && !name.contains(".com"))
+                ? name.split("\\(")[0].trim()
+                : "there";
+        String unitLabel = "STUDIO".equals(bhk) ? "studio condo" : ("OTHER".equals(bhk) ? "condo/apartment" : (bhk + " suite"));
+        String actionWord = "BUY".equals(intent) ? "buy" : "rent";
+        String loc = hasText(area) ? area : "Toronto";
+        String bText = hasText(budget) ? (" around " + budget) : "";
+        return "Hi " + greetName + ", saw your post looking to " + actionWord + " a " + unitLabel + " in " + loc + bText
+                + ". I work with RE/MAX in Toronto and have a few matching off-market and MLS options available right now — happy to send floor plans and details if you're still looking!";
+    }
+
+    private static String detectPlatformLabel(String url) {
+        String l = safe(url).toLowerCase(Locale.ROOT);
+        if (l.contains("facebook.com") || l.contains("fb.com")) return "Facebook";
+        if (l.contains("reddit.com")) return "Reddit";
+        if (l.contains("linkedin.com")) return "LinkedIn";
+        if (l.contains("kijiji.ca")) return "Kijiji Canada";
+        return "Web / Toronto";
+    }
+
+    private static String extractWebAuthorName(String link, String title) {
+        String lower = safe(link).toLowerCase(Locale.ROOT);
+        if (lower.contains("reddit.com/user/")) {
+            Matcher m = Pattern.compile("reddit\\.com/user/([^/?#]+)", Pattern.CASE_INSENSITIVE).matcher(link);
+            if (m.find()) return "u/" + m.group(1);
+        }
+        if (lower.contains("facebook.com") && title != null && title.contains("| Facebook")) {
+            String left = title.substring(0, title.indexOf("| Facebook")).trim();
+            int dash = left.lastIndexOf(" - ");
+            if (dash > 0 && left.length() - dash < 42) {
+                return left.substring(dash + 3).trim();
+            }
+        }
+        if (lower.contains("linkedin.com") && title != null && title.contains(" - ")) {
+            String first = title.substring(0, title.indexOf(" - ")).trim();
+            if (first.length() > 2 && first.length() < 45) return first;
+        }
+        return extractWebAuthorOrHost(link);
+    }
+
+    private static String extractSocialProfileUrl(String link) {
+        if (link == null) return "";
+        return link;
+    }
+
+    private static String stripUrls(String text) {
+        return text == null ? "" : text.replaceAll("https?://\\S+", " ");
     }
 
     private static boolean looksLikeListingOrAgentAd(String txt) {

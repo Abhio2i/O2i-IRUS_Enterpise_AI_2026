@@ -3523,6 +3523,14 @@ export function saveScrapedLeadToCrm(id) {
   return requestLeadScraper(`/results/${encodeURIComponent(id)}/save-to-crm`, { method: 'POST' }, 'Could not save to Leads');
 }
 
+export function generateLeadScraperDraft(id, { regenerate = true, outreachDraft = null } = {}) {
+  return requestLeadScraper(
+    `/results/${encodeURIComponent(id)}/draft-message`,
+    { method: 'POST', body: JSON.stringify({ regenerate, outreachDraft }) },
+    'Could not generate AI outreach message'
+  );
+}
+
 export function saveAllScrapedLeadsToCrm() {
   return requestLeadScraper('/save-all-to-crm', { method: 'POST' }, 'Could not sync leads to CRM');
 }

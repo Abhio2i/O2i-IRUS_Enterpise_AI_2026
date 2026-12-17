@@ -44,6 +44,9 @@ public class ScrapedLead {
     @Column(columnDefinition = "TEXT")
     private String snippet;
 
+    @Column(name = "outreach_draft", columnDefinition = "TEXT")
+    private String outreachDraft;
+
     @Column(length = 120)
     private String city;
 
@@ -96,6 +99,7 @@ public class ScrapedLead {
     public String getContactPhone() { return contactPhone; }
     public String getTitle() { return title; }
     public String getSnippet() { return snippet; }
+    public String getOutreachDraft() { return outreachDraft; }
     public String getCity() { return city; }
     public String getBhkType() { return bhkType; }
     public String getIntentType() { return intentType; }
@@ -113,6 +117,7 @@ public class ScrapedLead {
     public void setContactEmail(String contactEmail) { this.contactEmail = trimMax(contactEmail, 255); }
     public void setContactPhone(String contactPhone) { this.contactPhone = trimMax(contactPhone, 60); }
     public void setSnippet(String snippet) { this.snippet = snippet; }
+    public void setOutreachDraft(String outreachDraft) { this.outreachDraft = outreachDraft; }
     public void setCity(String city) { this.city = trimMax(city, 120); }
     public void setBhkType(String bhkType) { this.bhkType = trimMax(bhkType, 40); }
     public void setIntentType(String intentType) { this.intentType = trimMax(intentType, 40); }

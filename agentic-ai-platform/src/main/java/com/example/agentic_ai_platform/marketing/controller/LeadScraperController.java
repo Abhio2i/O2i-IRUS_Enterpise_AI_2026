@@ -119,6 +119,21 @@ public class LeadScraperController {
         return toLeadDto(sl);
     }
 
+    @PostMapping("/results/{id}/draft-message")
+    public Map<String, Object> updateOrGenerateDraft(
+            @PathVariable UUID id,
+            @RequestBody(required = false) Map<String, Object> body,
+            JwtAuthenticationToken auth) {
+        boolean regen = body == null || Boolean.TRUE.equals(body.get("regenerate")) || body.get("outreachDraft") == null;
+        String custom = body != null && body.get("outreachDraft") != null ? body.get("outreachDraft").toString() : null;
+        try {
+            ScrapedLead updated = scraperService.updateOrRegenerateDraft(tenantId(auth), id, custom, regen);
+            return toLeadDto(updated);
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, e.getMessage());
+        }
+    }
+
     @PostMapping("/save-all-to-crm")
     public Map<String, Object> saveAllToCrm(JwtAuthenticationToken auth) {
         UUID tenant = tenantId(auth);
@@ -201,6 +216,7 @@ public class LeadScraperController {
         m.put("contactPhone", safe(s.getContactPhone()));
         m.put("title", s.getTitle());
         m.put("snippet", safe(s.getSnippet()));
+        m.put("outreachDraft", safe(s.getOutreachDraft()));
         m.put("city", safe(s.getCity()));
         m.put("bhkType", s.getBhkType());
         m.put("intentType", s.getIntentType());
