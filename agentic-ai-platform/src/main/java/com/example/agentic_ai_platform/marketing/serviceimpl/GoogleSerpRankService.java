@@ -54,7 +54,19 @@ public class GoogleSerpRankService {
      * Query live Google search engine via SerpApi and find ranking position of targetUrlOrDomain.
      */
     public Optional<Integer> fetchRealGoogleRank(String keyword, String targetUrlOrDomain) {
-        if (!isLiveProviderConfigured()) {
+        return fetchRealGoogleRank(keyword, targetUrlOrDomain, null, null, null);
+    }
+
+    public Optional<Integer> fetchRealGoogleRank(
+            String keyword,
+            String targetUrlOrDomain,
+            String apiKeyOverride,
+            String glOverride,
+            String hlOverride) {
+        String activeKey = (apiKeyOverride != null && !apiKeyOverride.isBlank()) ? apiKeyOverride.trim() : serpApiKey;
+        String activeGl = (glOverride != null && !glOverride.isBlank()) ? glOverride.trim() : country;
+        String activeHl = (hlOverride != null && !hlOverride.isBlank()) ? hlOverride.trim() : language;
+        if (activeKey == null || activeKey.isBlank()) {
             return Optional.empty();
         }
 
@@ -68,9 +80,9 @@ public class GoogleSerpRankService {
                     "https://serpapi.com/search.json?engine=%s&q=%s&gl=%s&hl=%s&num=100&api_key=%s",
                     URLEncoder.encode(engine, StandardCharsets.UTF_8),
                     URLEncoder.encode(keyword, StandardCharsets.UTF_8),
-                    URLEncoder.encode(country, StandardCharsets.UTF_8),
-                    URLEncoder.encode(language, StandardCharsets.UTF_8),
-                    URLEncoder.encode(serpApiKey, StandardCharsets.UTF_8)
+                    URLEncoder.encode(activeGl, StandardCharsets.UTF_8),
+                    URLEncoder.encode(activeHl, StandardCharsets.UTF_8),
+                    URLEncoder.encode(activeKey, StandardCharsets.UTF_8)
             );
 
             HttpRequest request = HttpRequest.newBuilder()

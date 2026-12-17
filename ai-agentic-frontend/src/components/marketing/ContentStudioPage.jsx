@@ -8,7 +8,7 @@ import {
   Bold, Italic, Underline, List, ListOrdered, Link2, Type, Code, Eraser, XCircle, Paperclip,
   Inbox, MessageSquare, MousePointer, Activity, MailCheck
 } from 'lucide-react';
-import { MailSettingsModal } from './MailSettingsModal';
+import { WorkspaceEnvModal } from '../common/WorkspaceEnvModal';
 import {
   getContactsByDomain,
   generateAiEmailDraft,
@@ -3806,9 +3806,10 @@ export const ContentStudioPage = () => {
         </div>
       )}
 
-      <MailSettingsModal
+      <WorkspaceEnvModal
         open={showMailSettingsModal}
         onClose={() => setShowMailSettingsModal(false)}
+        initialTab="EMAIL"
       />
     </div>
   );

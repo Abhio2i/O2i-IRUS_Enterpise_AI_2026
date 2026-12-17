@@ -6,9 +6,10 @@ import { openAuthModal, logoutUser } from '../store/authSlice';
 import { addAuditLog } from '../store/governanceSlice';
 import { logout as apiLogout, refreshAuth, getAdminWorkspaces, switchWorkspace } from '../services/apiClient';
 import { WorkspaceAdminModal } from './common/WorkspaceAdminModal';
+import { WorkspaceEnvModal } from './common/WorkspaceEnvModal';
 import {
   PanelLeftOpen, Bell, Lock, LogOut, ChevronDown,
-  User, ShieldCheck, KeyRound, Building, RefreshCw, Users
+  User, ShieldCheck, KeyRound, Building, RefreshCw, Users, SlidersHorizontal
 } from 'lucide-react';
 
 const BREADCRUMBS = {
@@ -79,6 +80,7 @@ export const Topbar = () => {
   const [workspaces, setWorkspaces] = useState([]);
   const [switchingTenant, setSwitchingTenant] = useState(false);
   const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [envModalOpen, setEnvModalOpen] = useState(false);
   const menuRef = useRef(null);
 
   const isSuperAdmin = isAuthenticated && authUser?.role === 'SUPER_ADMIN';
@@ -253,6 +255,18 @@ export const Topbar = () => {
           }}>
             {authUser.tenantName || 'Marketing Client'}
           </div>
+        )}
+
+        {isAuthenticated && authUser && (
+          <button
+            type="button"
+            className="btn btn-xs btn-ghost"
+            onClick={() => setEnvModalOpen(true)}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 30 }}
+            title="Configure Workspace Env Keys (.env UI)"
+          >
+            <SlidersHorizontal size={13} /> Env
+          </button>
         )}
 
         {/* System Status Pill */}
@@ -490,6 +504,11 @@ export const Topbar = () => {
         onClose={() => setAdminModalOpen(false)}
         onSwitchWorkspace={handleWorkspaceSwitch}
         activeTenantId={authUser?.tenantId}
+      />
+      <WorkspaceEnvModal
+        open={envModalOpen}
+        onClose={() => setEnvModalOpen(false)}
+        workspaceLabel={authUser?.tenantName || ''}
       />
     </header>
   );

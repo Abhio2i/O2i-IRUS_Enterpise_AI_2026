@@ -54,6 +54,22 @@ public class TenantMailService {
             String token
     ) {}
 
+    public record ResolvedGroqContext(
+            boolean configured,
+            boolean dedicated,
+            String apiKey,
+            String model,
+            String baseUrl
+    ) {}
+
+    public record ResolvedSerpContext(
+            boolean configured,
+            boolean dedicated,
+            String apiKey,
+            String country,
+            String language
+    ) {}
+
     private final TenantMailSettingsRepository settingsRepository;
     private final TenantRepository tenantRepository;
     private final JavaMailSender fallbackMailSender;
@@ -69,6 +85,14 @@ public class TenantMailService {
     private final boolean defaultImapEnabled;
     private final String defaultChatbotUrl;
     private final String defaultChatbotToken;
+    private final String defaultGroqApiKey;
+    private final String defaultGroqModel;
+    private final String defaultGroqBaseUrl;
+    private final String defaultGeminiApiKey;
+    private final String defaultSerpApiKey;
+    private final String defaultSerpGl;
+    private final String defaultSerpHl;
+    private final String defaultPublicBaseUrl;
 
     private final ConcurrentHashMap<UUID, JavaMailSenderImpl> cachedSenders = new ConcurrentHashMap<>();
 
@@ -86,7 +110,15 @@ public class TenantMailService {
             @Value("${app.mail.imap.folder:INBOX}") String defaultImapFolder,
             @Value("${app.mail.imap.enabled:true}") boolean defaultImapEnabled,
             @Value("${app.marketing.chatbot-monitoring.base-url:https://ihp.ind.in/chatbot-api/monitoring}") String defaultChatbotUrl,
-            @Value("${app.marketing.chatbot-monitoring.token:}") String defaultChatbotToken) {
+            @Value("${app.marketing.chatbot-monitoring.token:}") String defaultChatbotToken,
+            @Value("${app.ai.groq-api-key:}") String defaultGroqApiKey,
+            @Value("${app.ai.groq-model:openai/gpt-oss-120b}") String defaultGroqModel,
+            @Value("${app.ai.groq-base-url:https://api.groq.com/openai/v1}") String defaultGroqBaseUrl,
+            @Value("${app.ai.gemini-api-key:}") String defaultGeminiApiKey,
+            @Value("${app.seo.serpapi-key:}") String defaultSerpApiKey,
+            @Value("${app.seo.serpapi-gl:us}") String defaultSerpGl,
+            @Value("${app.seo.serpapi-hl:en}") String defaultSerpHl,
+            @Value("${app.marketing.tracking.base-url:http://localhost:9095}") String defaultPublicBaseUrl) {
         this.settingsRepository = settingsRepository;
         this.tenantRepository = tenantRepository;
         this.fallbackMailSender = fallbackMailSender;
@@ -101,6 +133,14 @@ public class TenantMailService {
         this.defaultImapEnabled = defaultImapEnabled;
         this.defaultChatbotUrl = safeTrim(defaultChatbotUrl).replaceAll("/+$", "");
         this.defaultChatbotToken = safeTrim(defaultChatbotToken);
+        this.defaultGroqApiKey = safeTrim(defaultGroqApiKey);
+        this.defaultGroqModel = hasText(defaultGroqModel) ? defaultGroqModel.trim() : "openai/gpt-oss-120b";
+        this.defaultGroqBaseUrl = hasText(defaultGroqBaseUrl) ? defaultGroqBaseUrl.trim().replaceAll("/+$", "") : "https://api.groq.com/openai/v1";
+        this.defaultGeminiApiKey = safeTrim(defaultGeminiApiKey);
+        this.defaultSerpApiKey = safeTrim(defaultSerpApiKey);
+        this.defaultSerpGl = hasText(defaultSerpGl) ? defaultSerpGl.trim() : "us";
+        this.defaultSerpHl = hasText(defaultSerpHl) ? defaultSerpHl.trim() : "en";
+        this.defaultPublicBaseUrl = safeTrim(defaultPublicBaseUrl).replaceAll("/+$", "");
     }
 
     public ResolvedMailContext resolveMailContext(UUID tenantId) {
@@ -182,11 +222,42 @@ public class TenantMailService {
         return new ResolvedChatbotContext(false, false, "", "");
     }
 
+    public ResolvedGroqContext resolveGroqContext(UUID tenantId) {
+        TenantMailSettings cfg = tenantId != null ? settingsRepository.findById(tenantId).orElse(null) : null;
+        if (cfg != null && hasText(cfg.getGroqApiKey())) {
+            String model = hasText(cfg.getGroqModel()) ? cfg.getGroqModel().trim() : defaultGroqModel;
+            return new ResolvedGroqContext(true, true, cfg.getGroqApiKey().trim(), model, defaultGroqBaseUrl);
+        }
+        String model = (cfg != null && hasText(cfg.getGroqModel())) ? cfg.getGroqModel().trim() : defaultGroqModel;
+        return new ResolvedGroqContext(hasText(defaultGroqApiKey), false, defaultGroqApiKey, model, defaultGroqBaseUrl);
+    }
+
+    public String resolveGeminiApiKey(UUID tenantId) {
+        TenantMailSettings cfg = tenantId != null ? settingsRepository.findById(tenantId).orElse(null) : null;
+        if (cfg != null && hasText(cfg.getGeminiApiKey())) {
+            return cfg.getGeminiApiKey().trim();
+        }
+        return defaultGeminiApiKey;
+    }
+
+    public ResolvedSerpContext resolveSerpContext(UUID tenantId) {
+        TenantMailSettings cfg = tenantId != null ? settingsRepository.findById(tenantId).orElse(null) : null;
+        String gl = (cfg != null && hasText(cfg.getSerpApiGl())) ? cfg.getSerpApiGl().trim() : defaultSerpGl;
+        String hl = (cfg != null && hasText(cfg.getSerpApiHl())) ? cfg.getSerpApiHl().trim() : defaultSerpHl;
+        if (cfg != null && hasText(cfg.getSerpApiKey())) {
+            return new ResolvedSerpContext(true, true, cfg.getSerpApiKey().trim(), gl, hl);
+        }
+        return new ResolvedSerpContext(hasText(defaultSerpApiKey), false, defaultSerpApiKey, gl, hl);
+    }
+
     public Map<String, Object> getSettingsDto(UUID tenantId) {
         TenantMailSettings cfg = settingsRepository.findById(tenantId).orElse(null);
         ResolvedMailContext mail = resolveMailContext(tenantId);
         ResolvedImapContext imap = resolveImapContext(tenantId);
         ResolvedChatbotContext chat = resolveChatbotContext(tenantId);
+        ResolvedGroqContext groq = resolveGroqContext(tenantId);
+        ResolvedSerpContext serp = resolveSerpContext(tenantId);
+        String geminiKey = resolveGeminiApiKey(tenantId);
 
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("dedicatedSender", mail.dedicatedSender());
@@ -211,6 +282,18 @@ public class TenantMailService {
         m.put("chatbotConfigured", chat.configured());
         m.put("chatbotApiUrl", cfg != null ? safeTrim(cfg.getChatbotApiUrl()) : (chat.configured() ? chat.baseUrl() : ""));
         m.put("hasChatbotToken", cfg != null && hasText(cfg.getChatbotApiToken()));
+        m.put("groqConfigured", groq.configured());
+        m.put("dedicatedGroq", groq.dedicated());
+        m.put("hasGroqApiKey", cfg != null && hasText(cfg.getGroqApiKey()));
+        m.put("groqModel", groq.model());
+        m.put("geminiConfigured", hasText(geminiKey));
+        m.put("hasGeminiApiKey", cfg != null && hasText(cfg.getGeminiApiKey()));
+        m.put("serpConfigured", serp.configured());
+        m.put("dedicatedSerp", serp.dedicated());
+        m.put("hasSerpApiKey", cfg != null && hasText(cfg.getSerpApiKey()));
+        m.put("serpApiGl", serp.country());
+        m.put("serpApiHl", serp.language());
+        m.put("publicBaseUrl", (cfg != null && hasText(cfg.getPublicBaseUrl())) ? cfg.getPublicBaseUrl().trim() : defaultPublicBaseUrl);
         return m;
     }
 
@@ -243,6 +326,17 @@ public class TenantMailService {
         if (req.containsKey("chatbotApiUrl")) cfg.setChatbotApiUrl(str(req.get("chatbotApiUrl")));
         String newChatToken = str(req.get("chatbotApiToken"));
         if (!newChatToken.isBlank()) cfg.setChatbotApiToken(newChatToken);
+
+        String newGroqKey = str(req.get("groqApiKey"));
+        if (!newGroqKey.isBlank()) cfg.setGroqApiKey(newGroqKey);
+        if (req.containsKey("groqModel")) cfg.setGroqModel(str(req.get("groqModel")));
+        String newGeminiKey = str(req.get("geminiApiKey"));
+        if (!newGeminiKey.isBlank()) cfg.setGeminiApiKey(newGeminiKey);
+        String newSerpKey = str(req.get("serpApiKey"));
+        if (!newSerpKey.isBlank()) cfg.setSerpApiKey(newSerpKey);
+        if (req.containsKey("serpApiGl")) cfg.setSerpApiGl(str(req.get("serpApiGl")));
+        if (req.containsKey("serpApiHl")) cfg.setSerpApiHl(str(req.get("serpApiHl")));
+        if (req.containsKey("publicBaseUrl")) cfg.setPublicBaseUrl(str(req.get("publicBaseUrl")).replaceAll("/+$", ""));
 
         cfg.setUpdatedAt(Instant.now());
         settingsRepository.save(cfg);

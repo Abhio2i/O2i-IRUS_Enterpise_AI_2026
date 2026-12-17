@@ -3,6 +3,7 @@ package com.example.agentic_ai_platform.marketing.controller;
 import com.example.agentic_ai_platform.marketing.dto.*;
 import com.example.agentic_ai_platform.marketing.entity.SeoKeyword;
 import com.example.agentic_ai_platform.marketing.repository.SeoKeywordRepository;
+import com.example.agentic_ai_platform.marketing.service.TenantMailService;
 import com.example.agentic_ai_platform.marketing.serviceimpl.GoogleSerpRankService;
 import com.example.agentic_ai_platform.marketing.serviceimpl.GroqContentGenerator;
 import jakarta.validation.Valid;
@@ -21,24 +22,30 @@ public class SeoKeywordController {
     private final SeoKeywordRepository repo;
     private final GroqContentGenerator groq;
     private final GoogleSerpRankService serpRankService;
+    private final TenantMailService tenantMailService;
 
     public SeoKeywordController(
             SeoKeywordRepository repo,
             GroqContentGenerator groq,
-            GoogleSerpRankService serpRankService) {
+            GoogleSerpRankService serpRankService,
+            TenantMailService tenantMailService) {
         this.repo = repo;
         this.groq = groq;
         this.serpRankService = serpRankService;
+        this.tenantMailService = tenantMailService;
     }
 
     @GetMapping("/config")
     public Map<String, Object> getConfig(JwtAuthenticationToken auth) {
+        var serp = tenantMailService.resolveSerpContext(tenant(auth));
         return Map.of(
-                "liveProviderConfigured", serpRankService.isLiveProviderConfigured(),
-                "provider", serpRankService.getProviderName(),
-                "note", serpRankService.isLiveProviderConfigured()
+                "liveProviderConfigured", serp.configured(),
+                "provider", serp.configured()
+                        ? (serp.dedicated() ? "Workspace SerpApi Google Search (Live)" : "SerpApi Google Search Engine (Live)")
+                        : "Demo Simulation Engine",
+                "note", serp.configured()
                         ? "Connected to Live Google Search Engine via SerpApi."
-                        : "Set SERPAPI_API_KEY in backend .env to enable live Google SERP ranking."
+                        : "Set SERPAPI_API_KEY in Workspace Env (or .env) to enable live Google SERP ranking."
         );
     }
 
@@ -58,9 +65,12 @@ public class SeoKeywordController {
     @PostMapping("/keywords")
     @ResponseStatus(HttpStatus.CREATED)
     public SeoKeywordResponse create(@Valid @RequestBody SeoKeywordRequest req, JwtAuthenticationToken auth) {
-        SeoKeyword keyword = new SeoKeyword(UUID.randomUUID(), tenant(auth), req);
-        if (serpRankService.isLiveProviderConfigured()) {
-            Optional<Integer> realRank = serpRankService.fetchRealGoogleRank(keyword.getKeyword(), keyword.getTargetPage());
+        UUID tid = tenant(auth);
+        SeoKeyword keyword = new SeoKeyword(UUID.randomUUID(), tid, req);
+        var serp = tenantMailService.resolveSerpContext(tid);
+        if (serp.configured()) {
+            Optional<Integer> realRank = serpRankService.fetchRealGoogleRank(
+                    keyword.getKeyword(), keyword.getTargetPage(), serp.apiKey(), serp.country(), serp.language());
             if (realRank.isPresent()) {
                 keyword.updateRank(realRank.get());
             }
@@ -76,9 +86,12 @@ public class SeoKeywordController {
 
     @PostMapping("/keywords/{id}/optimize")
     public SeoOptimizationResponse optimize(@PathVariable UUID id, JwtAuthenticationToken auth) {
-        SeoKeyword k = find(tenant(auth), id);
-        if (serpRankService.isLiveProviderConfigured()) {
-            Optional<Integer> realRank = serpRankService.fetchRealGoogleRank(k.getKeyword(), k.getTargetPage());
+        UUID tid = tenant(auth);
+        SeoKeyword k = find(tid, id);
+        var serp = tenantMailService.resolveSerpContext(tid);
+        if (serp.configured()) {
+            Optional<Integer> realRank = serpRankService.fetchRealGoogleRank(
+                    k.getKeyword(), k.getTargetPage(), serp.apiKey(), serp.country(), serp.language());
             if (realRank.isPresent()) {
                 k.updateRank(realRank.get());
             }

@@ -1,5 +1,6 @@
 package com.example.agentic_ai_platform.marketing.serviceimpl;
 
+import com.example.agentic_ai_platform.marketing.service.TenantMailService;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -9,10 +10,15 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -26,12 +32,35 @@ public class GroqContentGenerator {
     private final String model;
     private final String baseUrl;
 
+    @Autowired(required = false)
+    private TenantMailService tenantMailService;
+
+    private TenantMailService.ResolvedGroqContext resolveActiveGroq() {
+        if (tenantMailService != null) {
+            try {
+                Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+                if (auth instanceof JwtAuthenticationToken jwt) {
+                    String tid = jwt.getToken().getClaimAsString("tenant_id");
+                    if (tid != null && !tid.isBlank()) {
+                        return tenantMailService.resolveGroqContext(UUID.fromString(tid));
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        return new TenantMailService.ResolvedGroqContext(
+                apiKey != null && !apiKey.isBlank(), false,
+                apiKey != null ? apiKey : "",
+                model != null && !model.isBlank() ? model : "openai/gpt-oss-120b",
+                baseUrl);
+    }
+
     public record GeneratedContent(String subject, String contentHtml, String contentText) {}
 
     /** Generate arbitrary JSON content without failing on strict provider json_object quirks or reasoning wrapping. */
     public JsonNode generateStructuredJson(String systemPrompt, String userPrompt) {
-        if (apiKey == null || apiKey.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Groq provider is not configured. Please set GROQ_API_KEY.");
+        TenantMailService.ResolvedGroqContext groqCtx = resolveActiveGroq();
+        if (!groqCtx.configured()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Groq provider is not configured. Set GROQ_API_KEY in Workspace Env.");
         }
         try {
             // Attempt 1: strict json_object mode
@@ -165,8 +194,9 @@ public class GroqContentGenerator {
     }
 
     private HttpResponse<String> callChatCompletions(String systemPrompt, String userPrompt, boolean useJsonFormat) throws Exception {
+        TenantMailService.ResolvedGroqContext groqCtx = resolveActiveGroq();
         ObjectNode body = objectMapper.createObjectNode();
-        body.put("model", model);
+        body.put("model", groqCtx.model());
         body.put("temperature", 0.15);
         body.put("max_tokens", 6144);
         if (useJsonFormat) {
@@ -175,9 +205,9 @@ public class GroqContentGenerator {
         ArrayNode messages = body.putArray("messages");
         messages.addObject().put("role", "system").put("content", systemPrompt);
         messages.addObject().put("role", "user").put("content", userPrompt);
-        HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/chat/completions"))
+        HttpRequest request = HttpRequest.newBuilder(URI.create(groqCtx.baseUrl() + "/chat/completions"))
                 .timeout(Duration.ofSeconds(60))
-                .header("Authorization", "Bearer " + apiKey)
+                .header("Authorization", "Bearer " + groqCtx.apiKey())
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body))).build();
         return httpClient.send(request, HttpResponse.BodyHandlers.ofString());
@@ -203,13 +233,14 @@ public class GroqContentGenerator {
     }
 
     public GeneratedContent generate(String domain, String industry, String tone, String topic, String callToAction, String prompt, String sourceText) {
-        if (apiKey == null || apiKey.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Groq provider is not configured. Please set GROQ_API_KEY.");
+        TenantMailService.ResolvedGroqContext groqCtx = resolveActiveGroq();
+        if (!groqCtx.configured()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Groq provider is not configured. Set GROQ_API_KEY in Workspace Env.");
         }
 
         try {
             ObjectNode requestBody = objectMapper.createObjectNode();
-            requestBody.put("model", model);
+            requestBody.put("model", groqCtx.model());
             requestBody.put("temperature", 0.7);
             requestBody.putObject("response_format").put("type", "json_object");
             ArrayNode messages = requestBody.putArray("messages");
@@ -239,9 +270,9 @@ public class GroqContentGenerator {
 
             messages.addObject().put("role", "user").put("content", userPrompt.toString());
 
-            HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/chat/completions"))
+            HttpRequest request = HttpRequest.newBuilder(URI.create(groqCtx.baseUrl() + "/chat/completions"))
                     .timeout(Duration.ofSeconds(45))
-                    .header("Authorization", "Bearer " + apiKey)
+                    .header("Authorization", "Bearer " + groqCtx.apiKey())
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(requestBody)))
                     .build();

@@ -66,6 +66,27 @@ public class TenantMailSettings {
     @Column(name = "chatbot_api_token", length = 500)
     private String chatbotApiToken;
 
+    @Column(name = "groq_api_key", length = 500)
+    private String groqApiKey;
+
+    @Column(name = "groq_model", length = 120)
+    private String groqModel;
+
+    @Column(name = "gemini_api_key", length = 500)
+    private String geminiApiKey;
+
+    @Column(name = "serpapi_api_key", length = 500)
+    private String serpApiKey;
+
+    @Column(name = "serpapi_gl", length = 16)
+    private String serpApiGl;
+
+    @Column(name = "serpapi_hl", length = 16)
+    private String serpApiHl;
+
+    @Column(name = "public_base_url", length = 500)
+    private String publicBaseUrl;
+
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt = Instant.now();
 
@@ -94,6 +115,13 @@ public class TenantMailSettings {
     public boolean isImapEnabled() { return imapEnabled; }
     public String getChatbotApiUrl() { return chatbotApiUrl; }
     public String getChatbotApiToken() { return chatbotApiToken; }
+    public String getGroqApiKey() { return groqApiKey; }
+    public String getGroqModel() { return groqModel; }
+    public String getGeminiApiKey() { return geminiApiKey; }
+    public String getSerpApiKey() { return serpApiKey; }
+    public String getSerpApiGl() { return serpApiGl; }
+    public String getSerpApiHl() { return serpApiHl; }
+    public String getPublicBaseUrl() { return publicBaseUrl; }
     public Instant getUpdatedAt() { return updatedAt; }
 
     public void setSmtpHost(String smtpHost) { this.smtpHost = smtpHost; }
@@ -113,5 +141,12 @@ public class TenantMailSettings {
     public void setImapEnabled(boolean imapEnabled) { this.imapEnabled = imapEnabled; }
     public void setChatbotApiUrl(String chatbotApiUrl) { this.chatbotApiUrl = chatbotApiUrl; }
     public void setChatbotApiToken(String chatbotApiToken) { this.chatbotApiToken = chatbotApiToken; }
+    public void setGroqApiKey(String groqApiKey) { this.groqApiKey = groqApiKey; }
+    public void setGroqModel(String groqModel) { this.groqModel = groqModel; }
+    public void setGeminiApiKey(String geminiApiKey) { this.geminiApiKey = geminiApiKey; }
+    public void setSerpApiKey(String serpApiKey) { this.serpApiKey = serpApiKey; }
+    public void setSerpApiGl(String serpApiGl) { this.serpApiGl = serpApiGl; }
+    public void setSerpApiHl(String serpApiHl) { this.serpApiHl = serpApiHl; }
+    public void setPublicBaseUrl(String publicBaseUrl) { this.publicBaseUrl = publicBaseUrl; }
     public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }
 }

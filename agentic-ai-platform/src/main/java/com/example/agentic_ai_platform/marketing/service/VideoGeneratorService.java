@@ -28,16 +28,19 @@ public class VideoGeneratorService {
     private final DocumentRepository documents;
     private final DocumentContentRepository contents;
     private final GeminiVideoService geminiVideoService;
+    private final TenantMailService tenantMailService;
 
     public VideoGeneratorService(
             GroqContentGenerator groq,
             DocumentRepository documents,
             DocumentContentRepository contents,
-            GeminiVideoService geminiVideoService) {
+            GeminiVideoService geminiVideoService,
+            TenantMailService tenantMailService) {
         this.groq = groq;
         this.documents = documents;
         this.contents = contents;
         this.geminiVideoService = geminiVideoService;
+        this.tenantMailService = tenantMailService;
     }
 
     public boolean isGeminiVideoConfigured() {
@@ -75,8 +78,9 @@ public class VideoGeneratorService {
                 characterPhotoBytes != null && characterPhotoBytes.length > 0,
                 screenPhotoBytes != null && screenPhotoBytes.length > 0);
 
+        String tenantGeminiKey = tenantMailService != null ? tenantMailService.resolveGeminiApiKey(tenantId) : null;
         GeminiVideoService.GeneratedVideo generated = geminiVideoService.generateCinematicVideo(
-                geminiPrompt, aspectRatio, characterPhotoBytes, screenPhotoBytes, null, null);
+                geminiPrompt, aspectRatio, characterPhotoBytes, screenPhotoBytes, tenantGeminiKey, null);
 
         String title = sanitize(ctx.suggestedTitle());
         if (title.isBlank()) title = "AI Cinematic Video";
