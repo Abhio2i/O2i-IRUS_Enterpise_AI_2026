@@ -3485,6 +3485,64 @@ export async function updateChatbotSettings(payload) {
   return res.json();
 }
 
+// =========================================================================
+// Toronto Real Estate Lead Finder / Scraper (Option A)
+// =========================================================================
+
+async function requestLeadScraper(path, options = {}, fallback = 'Lead scraper request failed') {
+  const method = options.method || 'GET';
+  const headers = getAuthHeaders(options.body ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' });
+  const res = await fetch(`${BACKEND_URL}/api/marketing/lead-scraper${path}`, { ...options, method, headers });
+  if (res.status === 204) return true;
+  if (!res.ok) throw new Error(await parseErrorResponse(res, fallback));
+  return res.json();
+}
+
+export function getLeadScraperConfig() {
+  return requestLeadScraper('/config', {}, 'Failed to load scraper config');
+}
+
+export function updateLeadScraperConfig(payload) {
+  return requestLeadScraper('/config', { method: 'PUT', body: JSON.stringify(payload) }, 'Failed to save scraper config');
+}
+
+export function scanLeadScraperNow(payload = {}) {
+  return requestLeadScraper('/scan-now', { method: 'POST', body: JSON.stringify(payload) }, 'Toronto lead scan failed');
+}
+
+export function listScrapedLeads({ bhk = 'ALL', intent = 'ALL', q = '' } = {}) {
+  const params = new URLSearchParams();
+  if (bhk && bhk !== 'ALL') params.set('bhk', bhk);
+  if (intent && intent !== 'ALL') params.set('intent', intent);
+  if (q) params.set('q', q);
+  const qs = params.toString();
+  return requestLeadScraper(`/results${qs ? '?' + qs : ''}`, {}, 'Failed to load scraped leads');
+}
+
+export function saveScrapedLeadToCrm(id) {
+  return requestLeadScraper(`/results/${encodeURIComponent(id)}/save-to-crm`, { method: 'POST' }, 'Could not save to Leads');
+}
+
+export function saveAllScrapedLeadsToCrm() {
+  return requestLeadScraper('/save-all-to-crm', { method: 'POST' }, 'Could not sync leads to CRM');
+}
+
+export function deleteScrapedLead(id) {
+  return requestLeadScraper(`/results/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'Could not delete lead');
+}
+
+export async function downloadScrapedLeadsCsv(bhk = 'ALL', intent = 'ALL') {
+  const params = new URLSearchParams();
+  if (bhk && bhk !== 'ALL') params.set('bhk', bhk);
+  if (intent && intent !== 'ALL') params.set('intent', intent);
+  const qs = params.toString();
+  const res = await fetch(`${BACKEND_URL}/api/marketing/lead-scraper/export-csv${qs ? '?' + qs : ''}`, {
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok) throw new Error('CSV export failed');
+  return res.blob();
+}
+
 export async function getPublicBlogBySlug(slug) {
   const res = await fetch(`${BACKEND_URL}/api/public/blogs/${encodeURIComponent(slug)}`, { headers: { Accept: 'application/json' } });
   if (!res.ok) throw new Error('Published blog article not found');

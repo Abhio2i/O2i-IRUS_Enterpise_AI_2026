@@ -57,6 +57,7 @@ import {
   Send,
   Rss,
   Sparkles,
+  Radar,
 } from 'lucide-react';
 import { toggleTheme } from '../store/themeSlice';
 
@@ -90,6 +91,7 @@ const AGENTS = [
     route: 'marketing',
     children: [
       { id: 'marketing.leads',        label: 'Lead Management',     icon: UserCheck },
+      { id: 'marketing.scraper',      label: 'Lead Finder (Scraper)', icon: Radar },
       { id: 'marketing.proposals',    label: 'Proposals',           icon: FileSignature },
       { id: 'marketing.lists',        label: 'Customer Lists',      icon: List },
       { id: 'marketing.recs',         label: 'Recommendations',     icon: Lightbulb },

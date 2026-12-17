@@ -24,6 +24,7 @@ const BREADCRUMBS = {
   'operations.knowledge': ['Operations', 'Knowledge Assistant (SOPs)'],
   'operations.reports': ['Operations', 'Automated Reports'],
   'marketing.leads': ['Marketing', 'Lead Management'],
+  'marketing.scraper': ['Marketing', 'Lead Finder (Scraper)'],
   'marketing.proposals': ['Marketing', 'Proposals'],
   'marketing.lists': ['Marketing', 'Customer Lists'],
   'marketing.recs': ['Marketing', 'Recommendations'],

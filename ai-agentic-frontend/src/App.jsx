@@ -31,6 +31,7 @@ import { Customer360Page } from './components/marketing/Customer360Page';
 import { PredictiveScoringPage } from './components/marketing/PredictiveScoringPage';
 import { AttributionPage } from './components/marketing/AttributionPage';
 import { LeadManagementPage } from './components/marketing/LeadManagementPage';
+import { LeadScraperPage } from './components/marketing/LeadScraperPage';
 import { ProposalsPage } from './components/marketing/ProposalsPage';
 import { CustomerListsPage } from './components/marketing/CustomerListsPage';
 import { RecommendationsPage } from './components/marketing/RecommendationsPage';
@@ -90,6 +91,7 @@ const PageRouter = () => {
     case 'operations.reports':      return <AutomatedReportsPage />;
     case 'marketing':
     case 'marketing.leads':         return <LeadManagementPage />;
+    case 'marketing.scraper':       return <LeadScraperPage />;
     case 'marketing.proposals':     return <ProposalsPage />;
     case 'marketing.lists':         return <CustomerListsPage />;
     case 'marketing.recs':          return <RecommendationsPage />;
