@@ -407,31 +407,24 @@ public class TorontoLeadScraperService {
             String intentFilter,
             String customKeywords) {
         String cityNeedle = hasText(city) ? city.replace(", Canada", "").trim() : "Toronto";
-        String cityScope = "(\"Toronto\" OR \"North York\" OR \"Mississauga\" OR \"Brampton\" OR \"Markham\" OR \"Vaughan\" OR \"Etobicoke\" OR \"Scarborough\" OR \"" + cityNeedle + "\")";
-        String bhkQ = "(\"1 bedroom\" OR \"1BR\" OR \"1BHK\" OR \"2 bedroom\" OR \"2BR\" OR \"2BHK\" OR \"3 bedroom\" OR \"3BR\" OR \"3BHK\")";
-
         List<String> queries = new ArrayList<>();
         if (!"RENT".equals(intentFilter)) {
-            // BUY Bucket 1: Active Toronto/GTA home buyers across top Canadian real estate Reddit communities
-            queries.add("(\"looking to buy\" OR \"first time home buyer\" OR \"FTHB\" OR \"buying a condo\" OR \"buying a house\" OR \"buying a townhouse\" OR \"pre-approval\" OR \"realtor recommendation\") "
-                    + cityScope + " -for_sale -MLS (site:reddit.com/r/TorontoRealEstate OR site:reddit.com/r/PersonalFinanceCanada OR site:reddit.com/r/RealEstateCanada OR site:reddit.com/r/OntarioRealEstate OR site:reddit.com/r/FirstTimeHomeBuyer OR site:reddit.com/r/MortgagesCanada OR site:reddit.com/r/askTO OR site:reddit.com/r/mississauga)");
-            // BUY Bucket 2: RedFlagDeals Real Estate, UrbanToronto & Quora buyer discussions
-            queries.add("(\"looking to buy\" OR \"buying a condo\" OR \"buying a house\" OR \"buying agent\" OR \"first time buyer\" OR \"townhouse\" OR \"detached\") "
-                    + cityScope + " (\"condo\" OR \"house\" OR \"townhouse\" OR \"mortgage\" OR \"realtor\") -\"GTA 6\" -\"Grand Theft Auto\" (site:forums.redflagdeals.com OR site:urbantoronto.ca/forum OR site:quora.com)");
+            // BUY Bucket 1: Reddit Canadian home-buyer communities (short syntax so Google enforces site:)
+            queries.add("(\"first time home buyer\" OR \"buying a condo\" OR \"buying a house\" OR \"looking to buy\") (Toronto OR Mississauga OR Brampton OR Markham OR \"North York\") (site:reddit.com/r/TorontoRealEstate OR site:reddit.com/r/PersonalFinanceCanada OR site:reddit.com/r/RealEstateCanada OR site:reddit.com/r/FirstTimeHomeBuyer)");
+            // BUY Bucket 2: RedFlagDeals Real Estate & UrbanToronto forums
+            queries.add("(\"looking to buy\" OR \"buying a condo\" OR \"buying a house\" OR \"buying agent\" OR \"first time\") (Toronto OR Mississauga OR Markham OR Vaughan) (condo OR house OR mortgage) (site:forums.redflagdeals.com OR site:urbantoronto.ca/forum)");
             // BUY Bucket 3: Facebook Groups BUY seeker posts
-            queries.add("(\"looking to buy\" OR \"want to buy\" OR \"first time home buyer\" OR \"looking for detached\" OR \"looking for a house\" OR \"looking for a condo\") "
-                    + cityScope + " site:facebook.com/groups/*/posts");
-            // BUY Bucket 4: X (Twitter) & LinkedIn public home-buying seekers
-            queries.add("(\"looking to buy\" OR \"house hunting\" OR \"buying my first home\" OR \"need a realtor\") "
-                    + cityScope + " -brokerage -\"check out\" -\"GTA 6\" (site:x.com OR site:twitter.com OR site:linkedin.com/posts)");
+            queries.add("(\"looking to buy\" OR \"looking for a house\" OR \"looking for detached\" OR \"looking for a condo\") (Toronto OR Mississauga OR Brampton OR Markham OR Scarborough) site:facebook.com/groups/*/posts");
+            // BUY Bucket 4: X (Twitter) & LinkedIn home-buying seekers
+            queries.add("(\"looking to buy\" OR \"house hunting\" OR \"buying a house\" OR \"need a realtor\") (Toronto OR Mississauga OR Brampton) (house OR condo OR home) (site:x.com OR site:linkedin.com/posts)");
         }
         if (!"BUY".equals(intentFilter)) {
             // RENT Bucket 1: Reddit + Kijiji rentals
-            queries.add("(\"looking for\" OR \"searching for\" OR \"need a\" OR \"moving to\") " + bhkQ + " " + cityNeedle
-                    + " (rent OR condo OR apartment) (site:reddit.com/r/TorontoRenting OR site:reddit.com/r/TorontoHousing OR site:kijiji.ca/v-)");
+            queries.add("(\"looking for\" OR \"looking to rent\") (\"1 bedroom\" OR \"2 bedroom\" OR \"3 bedroom\" OR \"1BR\" OR \"2BR\") " + cityNeedle
+                    + " (site:reddit.com/r/TorontoRenting OR site:reddit.com/r/TorontoHousing OR site:kijiji.ca/v-)");
             // RENT Bucket 2: Facebook Groups rental seekers
-            queries.add("(\"looking to rent\" OR \"looking for\" OR \"searching for\") " + bhkQ + " " + cityNeedle
-                    + " (condo OR apartment OR housing) site:facebook.com/groups/*/posts");
+            queries.add("(\"looking to rent\" OR \"looking for\") (\"1 bedroom\" OR \"2 bedroom\" OR \"3 bedroom\" OR \"1BR\" OR \"2BR\") " + cityNeedle
+                    + " site:facebook.com/groups/*/posts");
         }
 
         List<List<RawCandidate>> buckets = new ArrayList<>();
@@ -538,19 +531,20 @@ public class TorontoLeadScraperService {
     private static boolean isJunkDirectoryUrl(String link) {
         String l = safe(link).toLowerCase(Locale.ROOT);
         if (l.contains("zillow.com") || l.contains("rentals.ca") || l.contains("realtor.ca") || l.contains("realtor.com")
-                || l.contains("rentfaster.ca") || l.contains("condos.ca") || l.contains("housesigma.com") || l.contains("strata.ca")) {
+                || l.contains("rentfaster.ca") || l.contains("condos.ca") || l.contains("housesigma.com") || l.contains("strata.ca")
+                || l.contains("zolo.ca") || l.contains("wowa.ca") || l.contains("youtube.com") || l.contains("instagram.com")
+                || l.contains("tiktok.com") || l.contains("ownersdirectmalta")) {
             return true;
         }
-        if (l.contains("kijiji.ca/b-")) {
-            return true;
-        }
-        if (l.contains("facebook.com/groups/") && !l.contains("/posts/") && !l.contains("/permalink/")) {
-            return true;
-        }
-        if ((l.contains("x.com/") || l.contains("twitter.com/")) && !l.contains("/status/")) {
-            return true;
-        }
-        return false;
+        boolean allowedCommunity = (l.contains("reddit.com/r/") && l.contains("/comments/"))
+                || (l.contains("facebook.com/groups/") && (l.contains("/posts/") || l.contains("/permalink/")))
+                || l.contains("forums.redflagdeals.com/")
+                || l.contains("urbantoronto.ca/forum/threads/")
+                || l.contains("kijiji.ca/v-")
+                || ((l.contains("x.com/") || l.contains("twitter.com/")) && l.contains("/status/"))
+                || l.contains("linkedin.com/posts/")
+                || l.contains("quora.com/");
+        return !allowedCommunity;
     }
 
     @Transactional
@@ -771,7 +765,10 @@ public class TorontoLeadScraperService {
                 || l.contains("available immediately for rent") || l.contains("sales representative")
                 || l.contains("realtor®") || l.contains("check out this") || l.contains("6 costly mistakes")
                 || l.contains("gta 6") || l.contains("grand theft auto") || l.contains("google pixel")
-                || l.contains("gift card") || l.contains("friday buy/sell/ad");
+                || l.contains("gift card") || l.contains("friday buy/sell/ad")
+                || l.contains("rental income potential") || l.contains("room available in")
+                || l.contains("selling in brampton") || l.contains("maisonette") || l.contains("malta")
+                || l.contains("contact lenses") || l.contains("traffic ticket") || l.contains("f1 (2020");
     }
 
     private static String buildRedditSearchQuery(Set<String> bhkSet, String intentFilter) {
