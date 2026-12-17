@@ -98,7 +98,7 @@ export const StatusPage = () => {
       {/* Page Header */}
       <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16 }}>
         <div className="page-title-block">
-          <div className="page-tag">Operations · Delivery Health & Blocker Tracker [OPS-STAT]</div>
+          <div className="page-tag">Operations · Delivery Health & Blocker Tracker</div>
           <h2>Operational Status & Risk Register</h2>
           <p>Real-time delivery status, Red/Amber/Green workstream health, active operational blockers, and predictive mitigation workflows.</p>
         </div>

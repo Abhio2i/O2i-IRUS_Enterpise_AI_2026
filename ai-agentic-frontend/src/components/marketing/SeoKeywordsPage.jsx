@@ -44,7 +44,7 @@ export const SeoKeywordsPage = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState('ALL');
   const [sort, setSort] = useState('rank');
-  const [seoConfig, setSeoConfig] = useState({ liveProviderConfigured: false, provider: 'Demo Simulation Engine' });
+  const [seoConfig, setSeoConfig] = useState({ liveProviderConfigured: false, provider: 'Estimated Ranking Mode' });
 
   // Sweep state
   const [sweepRunning, setSweepRunning] = useState(false);
@@ -195,7 +195,7 @@ export const SeoKeywordsPage = () => {
       }
       setSweepBanner({
         type: 'success',
-        message: `SEO Sweep complete: Updated ${res?.updatedCount || keywords.length} keywords (${res?.mode === 'LIVE_GOOGLE_SERP' ? 'Live Google SERP' : 'Demo Simulation Mode'}).`,
+        message: `SEO Sweep complete: Updated ${res?.updatedCount || keywords.length} keywords (${res?.mode === 'LIVE_GOOGLE_SERP' ? 'Live Google SERP' : 'Estimated Mode'}).`,
       });
     } catch (err) {
       setSweepBanner({
@@ -248,7 +248,7 @@ export const SeoKeywordsPage = () => {
       }
       setSweepBanner({
         type: 'success',
-        message: `Google rank check for "${kw.keyword}": Position #${res?.rank || kw.currentRank} (${res?.mode === 'LIVE_GOOGLE_SERP' ? 'Live Google SERP' : 'Demo Simulation'}).`,
+        message: `Google rank check for "${kw.keyword}": Position #${res?.rank || kw.currentRank} (${res?.mode === 'LIVE_GOOGLE_SERP' ? 'Live Google SERP' : 'Estimated'}).`,
       });
     } catch (err) {
       alert(`Rank check failed: ${err.message}`);
@@ -277,14 +277,14 @@ export const SeoKeywordsPage = () => {
                 <Globe size={11} /> Live Google SERP Active
               </span>
             ) : (
-              <span className="badge" style={{ fontSize: 10.5, display: 'inline-flex', alignItems: 'center', gap: 4, background: 'var(--bg-hover)', color: 'var(--text-secondary)' }} title="Add SERPAPI_API_KEY in backend .env to enable real-time Google search">
-                <Sparkles size={11} color="#f59e0b" /> Demo Simulation Engine
+              <span className="badge" style={{ fontSize: 10.5, display: 'inline-flex', alignItems: 'center', gap: 4, background: 'var(--bg-hover)', color: 'var(--text-secondary)' }} title="Live search integration can be enabled in server configuration">
+                <Sparkles size={11} color="#f59e0b" /> Estimated Tracking
               </span>
             )}
           </div>
           <p>
-            AI-automated keyword ranking tracker — monitor positions, trigger Groq AI content updates,
-            and optimize meta tags to dominate enterprise search queries.
+            AI-automated keyword ranking tracker — monitor positions, trigger AI content updates,
+            and optimize meta tags to improve enterprise search visibility.
           </p>
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
@@ -292,7 +292,7 @@ export const SeoKeywordsPage = () => {
             className="btn btn-ghost btn-sm"
             onClick={fetchKeywords}
             disabled={loading}
-            title="Refresh from backend"
+            title="Refresh keywords"
           >
             <RefreshCw size={13} style={loading ? { animation: 'spin 1s linear infinite' } : {}} /> Refresh
           </button>

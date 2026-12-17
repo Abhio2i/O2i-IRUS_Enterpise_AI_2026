@@ -1,7 +1,11 @@
 package com.example.agentic_ai_platform.marketing.controller;
 
 import com.example.agentic_ai_platform.marketing.dto.MarketingContactResponse;
+import com.example.agentic_ai_platform.marketing.entity.MarketingCampaign;
+import com.example.agentic_ai_platform.marketing.repository.MarketingCampaignEventRepository;
+import com.example.agentic_ai_platform.marketing.repository.MarketingCampaignRepository;
 import com.example.agentic_ai_platform.marketing.service.MarketingCustomerListService;
+import com.example.agentic_ai_platform.marketing.service.TenantMailService;
 import jakarta.mail.internet.MimeMessage;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -12,6 +16,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -26,12 +31,14 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
@@ -44,6 +51,9 @@ public class MarketingCampaignController {
 
     private final JavaMailSender mailSender;
     private final MarketingCustomerListService customerLists;
+    private final MarketingCampaignRepository campaignRepository;
+    private final MarketingCampaignEventRepository eventRepository;
+    private final TenantMailService tenantMailService;
     private final String fromAddress;
     private final String mailHost;
     private final String allowedSendersConfig;
@@ -56,6 +66,7 @@ public class MarketingCampaignController {
 
     private final Map<UUID, CampaignState> campaigns = new ConcurrentHashMap<>();
     private final Map<UUID, Future<?>> runningTasks = new ConcurrentHashMap<>();
+    private final Set<UUID> deletedCampaignIds = ConcurrentHashMap.newKeySet();
 
     public record SendBulkRequest(
             String campaignName,
@@ -102,6 +113,9 @@ public class MarketingCampaignController {
     public MarketingCampaignController(
             JavaMailSender mailSender,
             MarketingCustomerListService customerLists,
+            MarketingCampaignRepository campaignRepository,
+            MarketingCampaignEventRepository eventRepository,
+            TenantMailService tenantMailService,
             @Value("${spring.mail.from:verified-sender@example.com}") String fromAddress,
             @Value("${spring.mail.host:}") String mailHost,
             @Value("${app.marketing.allowed-senders:}") String allowedSendersConfig,
@@ -109,6 +123,9 @@ public class MarketingCampaignController {
             @Value("${app.marketing.mail.rate-limit.pause-seconds:60}") int pauseSeconds) {
         this.mailSender = mailSender;
         this.customerLists = customerLists;
+        this.campaignRepository = campaignRepository;
+        this.eventRepository = eventRepository;
+        this.tenantMailService = tenantMailService;
         this.fromAddress = fromAddress;
         this.mailHost = mailHost;
         this.allowedSendersConfig = allowedSendersConfig;
@@ -116,36 +133,112 @@ public class MarketingCampaignController {
         this.pauseSeconds = pauseSeconds >= 0 ? pauseSeconds : 60;
     }
 
+    private CampaignState toState(MarketingCampaign entity) {
+        int opens = entity.getOpenedCount();
+        int clicks = entity.getClickedCount();
+        try {
+            opens = (int) eventRepository.countUniqueRecipientsByCampaignAndEventType(entity.getTenantId(), entity.getCampaignId(), "OPEN");
+            clicks = (int) eventRepository.countUniqueRecipientsByCampaignAndEventType(entity.getTenantId(), entity.getCampaignId(), "CLICK");
+        } catch (Exception ignored) {}
+        return new CampaignState(
+                entity.getCampaignId(),
+                entity.getTenantId(),
+                entity.getCampaignName(),
+                entity.getTargetDomain(),
+                entity.getSubject(),
+                entity.getStatus(),
+                entity.getTotalRecipients(),
+                entity.getSentCount(),
+                entity.getDeliveredCount(),
+                opens,
+                clicks,
+                entity.getBouncedCount(),
+                entity.getDispatchedAt(),
+                entity.getCompletedAt()
+        );
+    }
+
+    private void persistCampaign(CampaignState state) {
+        if (deletedCampaignIds.contains(state.campaignId())) {
+            return;
+        }
+        campaigns.put(state.campaignId(), state);
+        try {
+            campaignRepository.save(new MarketingCampaign(
+                    state.campaignId(),
+                    state.tenantId(),
+                    state.campaignName(),
+                    state.targetDomain(),
+                    state.subject(),
+                    state.status(),
+                    state.totalRecipients(),
+                    state.sentCount(),
+                    state.deliveredCount(),
+                    state.openedCount(),
+                    state.clickedCount(),
+                    state.bouncedCount(),
+                    state.dispatchedAt(),
+                    state.completedAt()
+            ));
+        } catch (Exception e) {
+            log.warn("Could not persist campaign {} to DB: {}", state.campaignId(), e.getMessage());
+        }
+    }
+
     @GetMapping
     public List<CampaignState> listCampaigns(JwtAuthenticationToken auth) {
         UUID tenant = tenantId(auth);
-        return campaigns.values().stream()
-                .filter(c -> c.tenantId().equals(tenant))
-                .sorted((a, b) -> b.dispatchedAt().compareTo(a.dispatchedAt()))
+        return campaignRepository.findAllByTenantIdOrderByDispatchedAtDesc(tenant).stream()
+                .map(entity -> {
+                    CampaignState live = campaigns.get(entity.getCampaignId());
+                    if (live != null && "SENDING".equals(live.status())) {
+                        return live;
+                    }
+                    return toState(entity);
+                })
                 .toList();
+    }
+
+    @GetMapping("/mail-settings")
+    public Map<String, Object> getMailSettings(JwtAuthenticationToken auth) {
+        return tenantMailService.getSettingsDto(tenantId(auth));
+    }
+
+    @org.springframework.web.bind.annotation.PutMapping("/mail-settings")
+    public Map<String, Object> updateMailSettings(
+            @org.springframework.web.bind.annotation.RequestBody Map<String, Object> body,
+            JwtAuthenticationToken auth) {
+        return tenantMailService.updateSettings(tenantId(auth), body);
+    }
+
+    @PostMapping("/mail-settings/test")
+    public Map<String, Object> testMailSettings(
+            @org.springframework.web.bind.annotation.RequestBody Map<String, String> body,
+            JwtAuthenticationToken auth) {
+        String to = body != null ? body.get("to") : null;
+        if (to == null || to.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Recipient email ('to') is required");
+        }
+        try {
+            return tenantMailService.sendTestEmail(tenantId(auth), to);
+        } catch (Exception e) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Test email failed: " + e.getMessage());
+        }
     }
 
     @GetMapping("/sender-config")
     public Map<String, Object> getSenderConfig(JwtAuthenticationToken auth) {
-        List<String> allowed = new ArrayList<>();
-        if (fromAddress != null && !fromAddress.isBlank()) {
-            allowed.add(fromAddress.trim());
-        }
-        if (allowedSendersConfig != null && !allowedSendersConfig.isBlank()) {
-            for (String sender : allowedSendersConfig.split(",")) {
-                String trimmed = sender.trim();
-                if (!trimmed.isEmpty() && !allowed.contains(trimmed)) {
-                    allowed.add(trimmed);
-                }
-            }
-        }
+        TenantMailService.ResolvedMailContext ctx = tenantMailService.resolveMailContext(tenantId(auth));
         return Map.of(
-                "smtpConfigured", mailHost != null && !mailHost.isBlank(),
-                "defaultSender", fromAddress != null ? fromAddress.trim() : "verified-sender@example.com",
-                "allowedSenders", allowed,
+                "smtpConfigured", ctx.smtpConfigured(),
+                "dedicatedSender", ctx.dedicatedSender(),
+                "defaultSender", ctx.fromEmail(),
+                "defaultSenderName", ctx.fromName(),
+                "replyTo", ctx.replyToEmail(),
+                "allowedSenders", ctx.allowedSenders(),
                 "batchSize", batchSize,
                 "pauseSeconds", pauseSeconds,
-                "rateLimitNotice", batchSize + " emails per minute with " + pauseSeconds + "s cooldown (GoDaddy Safe Mode)"
+                "rateLimitNotice", batchSize + " emails per minute with " + pauseSeconds + "s cooldown (Safe Mode)"
         );
     }
 
@@ -173,7 +266,16 @@ public class MarketingCampaignController {
         final String[] ccAddresses = parseEmailList(cc);
         final String[] bccAddresses = parseEmailList(bcc);
 
-        String effectiveFrom = (fromEmail != null && !fromEmail.isBlank()) ? fromEmail.trim() : fromAddress.trim();
+        TenantMailService.ResolvedMailContext mailCtx = tenantMailService.resolveMailContext(tenant);
+        String effectiveFrom = mailCtx.dedicatedSender()
+                ? mailCtx.fromEmail()
+                : ((fromEmail != null && !fromEmail.isBlank() && mailCtx.allowedSenders().contains(fromEmail.trim()))
+                        ? fromEmail.trim()
+                        : mailCtx.fromEmail());
+        String effectiveSenderName = (senderName != null && !senderName.isBlank()) ? senderName.trim() : mailCtx.fromName();
+        String effectiveReplyTo = (replyTo != null && !replyTo.isBlank()) ? replyTo.trim() : mailCtx.replyToEmail();
+        JavaMailSender activeMailSender = mailCtx.sender();
+        boolean activeSmtpConfigured = mailCtx.smtpConfigured();
 
         List<MarketingContactResponse> recipients;
         String campaignTarget;
@@ -248,10 +350,10 @@ public class MarketingCampaignController {
             try {
                 String html = personalizeHtml(request.contentHtml(), contact, request.senderName());
                 String personalizedSubject = personalizeSubject(request.subject() == null ? "" : request.subject(), contact, request.senderName());
-                var message = mailSender.createMimeMessage();
+                var message = activeMailSender.createMimeMessage();
                 var helper = new MimeMessageHelper(message, true, "UTF-8");
-                if (request.senderName() != null && !request.senderName().isBlank()) {
-                    helper.setFrom(effectiveFrom, request.senderName());
+                if (effectiveSenderName != null && !effectiveSenderName.isBlank()) {
+                    helper.setFrom(effectiveFrom, effectiveSenderName);
                 } else {
                     helper.setFrom(effectiveFrom);
                 }
@@ -266,7 +368,7 @@ public class MarketingCampaignController {
                 String trackedHtml = injectTracking(html, campaignId, contact.email());
                 helper.setText(trackedHtml, true);
                 message.setHeader("Message-ID", "<cmp-" + campaignId + "-" + Math.abs(contact.email().hashCode()) + "@" + (effectiveFrom.contains("@") ? effectiveFrom.split("@")[1] : "o2i.tech") + ">");
-                if (request.replyTo() != null && !request.replyTo().isBlank()) helper.setReplyTo(request.replyTo());
+                if (effectiveReplyTo != null && !effectiveReplyTo.isBlank()) helper.setReplyTo(effectiveReplyTo);
                 if (inReplyTo != null && !inReplyTo.isBlank()) {
                     String cleanId = inReplyTo.trim();
                     if (!cleanId.startsWith("<")) cleanId = "<" + cleanId;
@@ -278,9 +380,9 @@ public class MarketingCampaignController {
                     helper.addAttachment(att.filename(), new ByteArrayResource(att.data()), att.contentType());
                 }
 
-                if (mailHost != null && !mailHost.isBlank()) {
-                    mailSender.send(message);
-                    log.info("Dispatched single email via SMTP to {}", contact.email());
+                if (activeSmtpConfigured) {
+                    activeMailSender.send(message);
+                    log.info("Dispatched single email via SMTP ({}) to {}", effectiveFrom, contact.email());
                 } else {
                     log.info("SMTP_HOST not set: simulated single dispatch to {}", contact.email());
                 }
@@ -298,7 +400,7 @@ public class MarketingCampaignController {
                     request.subject() != null ? request.subject() : "Executive Communication",
                     status, 1, sent, sent, 0, 0, (sent == 1 ? 0 : 1), now, Instant.now()
             );
-            campaigns.put(campaignId, state);
+            persistCampaign(state);
 
             Map<String, Object> responseMap = new HashMap<>();
             responseMap.put("campaignId", campaignId.toString());
@@ -327,7 +429,7 @@ public class MarketingCampaignController {
                 request.subject() != null ? request.subject() : "Executive Communication",
                 "SENDING", total, 0, 0, 0, 0, 0, now, null
         );
-        campaigns.put(campaignId, initialState);
+        persistCampaign(initialState);
 
         Future<?> taskFuture = executorService.submit(() -> {
             int sent = 0;
@@ -349,10 +451,10 @@ public class MarketingCampaignController {
                 try {
                     String html = personalizeHtml(request.contentHtml(), contact, request.senderName());
                     String personalizedSubject = personalizeSubject(request.subject() == null ? "" : request.subject(), contact, request.senderName());
-                    var message = mailSender.createMimeMessage();
+                    var message = activeMailSender.createMimeMessage();
                     var helper = new MimeMessageHelper(message, true, "UTF-8");
-                    if (request.senderName() != null && !request.senderName().isBlank()) {
-                        helper.setFrom(effectiveFrom, request.senderName());
+                    if (effectiveSenderName != null && !effectiveSenderName.isBlank()) {
+                        helper.setFrom(effectiveFrom, effectiveSenderName);
                     } else {
                         helper.setFrom(effectiveFrom);
                     }
@@ -367,7 +469,7 @@ public class MarketingCampaignController {
                     String trackedHtml = injectTracking(html, campaignId, contact.email());
                     helper.setText(trackedHtml, true);
                     message.setHeader("Message-ID", "<cmp-" + campaignId + "-" + Math.abs(contact.email().hashCode()) + "@" + (effectiveFrom.contains("@") ? effectiveFrom.split("@")[1] : "o2i.tech") + ">");
-                    if (request.replyTo() != null && !request.replyTo().isBlank()) helper.setReplyTo(request.replyTo());
+                    if (effectiveReplyTo != null && !effectiveReplyTo.isBlank()) helper.setReplyTo(effectiveReplyTo);
                     for (CampaignAttachment att : emailAttachments) {
                         helper.addAttachment(att.filename(), new ByteArrayResource(att.data()), att.contentType());
                     }
@@ -378,9 +480,9 @@ public class MarketingCampaignController {
                             break;
                         }
                         try {
-                            if (mailHost != null && !mailHost.isBlank()) {
-                                mailSender.send(message);
-                                log.info("Dispatched email ({}/{}) via SMTP to {}", i + 1, total, contact.email());
+                            if (activeSmtpConfigured) {
+                                activeMailSender.send(message);
+                                log.info("Dispatched email ({}/{}) via SMTP ({}) to {}", i + 1, total, effectiveFrom, contact.email());
                             } else {
                                 log.info("SMTP_HOST not set: simulated dispatch ({}/{}) to {}", i + 1, total, contact.email());
                             }
@@ -435,7 +537,7 @@ public class MarketingCampaignController {
                         request.subject() != null ? request.subject() : "Executive Communication",
                         "SENDING", total, sent, sent, 0, 0, failed, now, null
                 );
-                campaigns.put(campaignId, progressState);
+                persistCampaign(progressState);
 
                 // Rate limiting pause: every 25 emails, pause 60 seconds unless this was the last recipient
                 if (batchCount >= batchSize && (i + 1) < recipients.size()) {
@@ -475,7 +577,7 @@ public class MarketingCampaignController {
                     request.subject() != null ? request.subject() : "Executive Communication",
                     finalStatus, total, sent, sent, 0, 0, failed, now, Instant.now()
             );
-            campaigns.put(campaignId, finalState);
+            persistCampaign(finalState);
             runningTasks.remove(campaignId);
             log.info("Campaign {} finished dispatching. Status: {}, Total: {}, Sent: {}, Failed: {}",
                     campaignId, finalStatus, total, sent, failed);
@@ -508,10 +610,21 @@ public class MarketingCampaignController {
 
     @GetMapping("/{id}/status")
     public ResponseEntity<?> getStatus(@PathVariable UUID id, JwtAuthenticationToken auth) {
+        UUID tenant = tenantId(auth);
         CampaignState state = campaigns.get(id);
-        if (state == null || !state.tenantId().equals(tenantId(auth))) {
+        if (state == null) {
+            state = campaignRepository.findByCampaignIdAndTenantId(id, tenant).map(this::toState).orElse(null);
+        }
+        if (state == null || !state.tenantId().equals(tenant)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Campaign not found");
         }
+
+        int opens = state.openedCount();
+        int clicks = state.clickedCount();
+        try {
+            opens = (int) eventRepository.countUniqueRecipientsByCampaignAndEventType(tenant, id, "OPEN");
+            clicks = (int) eventRepository.countUniqueRecipientsByCampaignAndEventType(tenant, id, "CLICK");
+        } catch (Exception ignored) {}
 
         Map<String, Object> map = new HashMap<>();
         map.put("campaignId", state.campaignId().toString());
@@ -521,8 +634,8 @@ public class MarketingCampaignController {
         map.put("totalRecipients", state.totalRecipients());
         map.put("sentCount", state.sentCount());
         map.put("deliveredCount", state.deliveredCount());
-        map.put("openedCount", 0);
-        map.put("clickedCount", 0);
+        map.put("openedCount", opens);
+        map.put("clickedCount", clicks);
         map.put("bouncedCount", state.bouncedCount());
         map.put("dispatchedAt", state.dispatchedAt() != null ? state.dispatchedAt().toString() : "");
         map.put("completedAt", state.completedAt() != null ? state.completedAt().toString() : "");
@@ -531,8 +644,12 @@ public class MarketingCampaignController {
 
     @PostMapping("/{id}/cancel")
     public ResponseEntity<?> cancelCampaign(@PathVariable UUID id, JwtAuthenticationToken auth) {
+        UUID tenant = tenantId(auth);
         CampaignState state = campaigns.get(id);
-        if (state == null || !state.tenantId().equals(tenantId(auth))) {
+        if (state == null) {
+            state = campaignRepository.findByCampaignIdAndTenantId(id, tenant).map(this::toState).orElse(null);
+        }
+        if (state == null || !state.tenantId().equals(tenant)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Campaign not found");
         }
         if (!"SENDING".equals(state.status())) {
@@ -550,7 +667,7 @@ public class MarketingCampaignController {
                 state.deliveredCount(), state.openedCount(), state.clickedCount(),
                 state.bouncedCount(), state.dispatchedAt(), Instant.now()
         );
-        campaigns.put(id, cancelledState);
+        persistCampaign(cancelledState);
 
         Future<?> future = runningTasks.remove(id);
         if (future != null) {
@@ -565,6 +682,27 @@ public class MarketingCampaignController {
         resp.put("sentCount", state.sentCount());
         resp.put("totalRecipients", state.totalRecipients());
         return ResponseEntity.ok(resp);
+    }
+
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteCampaign(@PathVariable UUID id, JwtAuthenticationToken auth) {
+        UUID tenant = tenantId(auth);
+        CampaignState state = campaigns.get(id);
+        if (state == null) {
+            state = campaignRepository.findByCampaignIdAndTenantId(id, tenant).map(this::toState).orElse(null);
+        }
+        if (state == null || !state.tenantId().equals(tenant)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Campaign not found");
+        }
+        deletedCampaignIds.add(id);
+        campaigns.remove(id);
+        Future<?> future = runningTasks.remove(id);
+        if (future != null) {
+            future.cancel(true);
+        }
+        campaignRepository.findByCampaignIdAndTenantId(id, tenant).ifPresent(campaignRepository::delete);
+        log.info("Campaign {} deleted by tenant {}", id, tenant);
     }
 
     private String injectTracking(String html, UUID campaignId, String recipientEmail) {

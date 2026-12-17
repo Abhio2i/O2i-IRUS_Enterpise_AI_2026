@@ -181,7 +181,7 @@ export const ExpensesPage = () => {
               marginBottom: 8,
             }}
           >
-            <Receipt size={13} /> Finance · OPEX & CAPEX Architecture [EXP-ARCH]
+            <Receipt size={13} /> Finance · OPEX & CAPEX Architecture
           </div>
           <h2 style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.025em', margin: '4px 0 6px 0', color: 'var(--text-primary)' }}>
             Expenses & Cost Structure

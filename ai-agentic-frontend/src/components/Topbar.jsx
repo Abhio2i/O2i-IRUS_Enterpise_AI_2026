@@ -1,12 +1,14 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { toggleSidebar } from '../store/navigationSlice';
+import { setAuthenticatedUser } from '../store/authSlice';
 import { openAuthModal, logoutUser } from '../store/authSlice';
 import { addAuditLog } from '../store/governanceSlice';
-import { logout as apiLogout, refreshAuth } from '../services/apiClient';
+import { logout as apiLogout, refreshAuth, getAdminWorkspaces, switchWorkspace } from '../services/apiClient';
+import { WorkspaceAdminModal } from './common/WorkspaceAdminModal';
 import {
   PanelLeftOpen, Bell, Lock, LogOut, ChevronDown,
-  User, ShieldCheck, KeyRound, Building, RefreshCw
+  User, ShieldCheck, KeyRound, Building, RefreshCw, Users
 } from 'lucide-react';
 
 const BREADCRUMBS = {
@@ -25,8 +27,11 @@ const BREADCRUMBS = {
   'marketing.lists': ['Marketing', 'Customer Lists'],
   'marketing.recs': ['Marketing', 'Recommendations'],
   'marketing.collateral': ['Marketing', 'Brochures & Catalogs'],
+  'marketing.blogs': ['Marketing', 'Website Blogs'],
+  'marketing.blogStudio': ['Marketing', 'Blog Studio'],
   'marketing.seo': ['Marketing', 'SEO Keywords'],
   'marketing.studio': ['Marketing', 'Content Generation Studio'],
+  'marketing.linkedin': ['Marketing', 'LinkedIn DM Studio'],
   'marketing.customer360': ['Marketing', 'Customer 360 Profiles'],
   'marketing.scoring': ['Marketing', 'Predictive Scoring Radar'],
   'marketing.attribution': ['Marketing', 'Attribution & ROI Analytics'],
@@ -56,7 +61,7 @@ const BREADCRUMBS = {
   'security.personnel': ['Security & Defense', 'Personnel Safety (Biometrics)'],
   'security.equipment': ['Security & Defense', 'Equipment Security (TPM & H100)'],
   'security.infrastructure': ['Security & Defense', 'Infrastructure (Bunkers & EMP)'],
-  'security.sentry': ['Security & Defense', 'Sentry Console (Live 9090)'],
+  'security.sentry': ['Security & Defense', 'Sentry Console'],
 };
 
 export const Topbar = () => {
@@ -71,7 +76,42 @@ export const Topbar = () => {
   const [loggingOut, setLoggingOut] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshStatus, setRefreshStatus] = useState('');
+  const [workspaces, setWorkspaces] = useState([]);
+  const [switchingTenant, setSwitchingTenant] = useState(false);
+  const [adminModalOpen, setAdminModalOpen] = useState(false);
   const menuRef = useRef(null);
+
+  const isSuperAdmin = isAuthenticated && authUser?.role === 'SUPER_ADMIN';
+
+  useEffect(() => {
+    if (!isSuperAdmin) {
+      setWorkspaces([]);
+      return;
+    }
+    getAdminWorkspaces()
+      .then((res) => setWorkspaces(Array.isArray(res?.workspaces) ? res.workspaces : []))
+      .catch(() => {});
+  }, [isSuperAdmin, authUser?.tenantId]);
+
+  const handleWorkspaceSwitch = async (targetTenantId) => {
+    if (!targetTenantId || targetTenantId === authUser?.tenantId) return;
+    setSwitchingTenant(true);
+    try {
+      const res = await switchWorkspace(targetTenantId);
+      dispatch(setAuthenticatedUser({
+        tenantId: res.tenantId,
+        homeTenantId: res.homeTenantId,
+        tenantName: res.tenantName,
+        tenantSlug: res.tenantSlug,
+        role: res.role || 'SUPER_ADMIN',
+      }));
+      window.location.reload();
+    } catch (err) {
+      console.warn('Workspace switch failed:', err.message);
+    } finally {
+      setSwitchingTenant(false);
+    }
+  };
 
   const crumbs = BREADCRUMBS[activeRoute] || [activeRoute];
 
@@ -178,10 +218,47 @@ export const Topbar = () => {
       </div>
 
       <div className="topbar-right">
+        {/* Super Admin Workspace Switcher & Client Logins */}
+        {isSuperAdmin && workspaces.length > 0 && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <select
+              className="input"
+              style={{ fontSize: 12, padding: '4px 10px', height: 30, fontWeight: 600, maxWidth: 220 }}
+              value={authUser?.tenantId || ''}
+              disabled={switchingTenant}
+              onChange={(e) => handleWorkspaceSwitch(e.target.value)}
+              title="Switch active client workspace (Super Admin only)"
+            >
+              {workspaces.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.isMaster ? `★ ${w.name}` : `Client: ${w.name}`}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn btn-xs btn-ghost"
+              onClick={() => setAdminModalOpen(true)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 30 }}
+              title="Manage client workspaces & logins"
+            >
+              <Users size={13} /> Clients
+            </button>
+          </div>
+        )}
+        {isAuthenticated && authUser && !isSuperAdmin && (
+          <div style={{
+            fontSize: 11.5, fontWeight: 700, padding: '4px 10px', borderRadius: 99,
+            background: 'rgba(124,58,237,0.12)', color: '#7c3aed',
+          }}>
+            {authUser.tenantName || 'Marketing Client'}
+          </div>
+        )}
+
         {/* System Status Pill */}
         <div className="topbar-status-pill">
           <span className="pulse-dot green" />
-          <span>2 Agents Online</span>
+          <span>All Systems Online</span>
         </div>
 
         {/* Notifications Bell */}
@@ -408,6 +485,12 @@ export const Topbar = () => {
           </div>
         )}
       </div>
+      <WorkspaceAdminModal
+        open={adminModalOpen}
+        onClose={() => setAdminModalOpen(false)}
+        onSwitchWorkspace={handleWorkspaceSwitch}
+        activeTenantId={authUser?.tenantId}
+      />
     </header>
   );
 };

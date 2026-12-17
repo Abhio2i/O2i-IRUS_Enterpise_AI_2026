@@ -33,12 +33,16 @@ public class PlatformUser {
     protected PlatformUser() {}
 
     public PlatformUser(UUID id, UUID tenantId, String email, String displayName, String passwordHash) {
+        this(id, tenantId, email, displayName, passwordHash, "MARKETING_CLIENT");
+    }
+
+    public PlatformUser(UUID id, UUID tenantId, String email, String displayName, String passwordHash, String role) {
         this.id = id;
         this.tenantId = tenantId;
         this.email = email;
         this.displayName = displayName;
         this.passwordHash = passwordHash;
-        this.role = "USER";
+        this.role = role != null && !role.isBlank() ? role : "MARKETING_CLIENT";
         this.enabled = true;
     }
 
@@ -49,4 +53,9 @@ public class PlatformUser {
     public String getPasswordHash() { return passwordHash; }
     public String getRole() { return role; }
     public boolean isEnabled() { return enabled; }
+
+    public void setDisplayName(String displayName) { this.displayName = displayName; }
+    public void setPasswordHash(String passwordHash) { this.passwordHash = passwordHash; }
+    public void setRole(String role) { this.role = role; }
+    public void setEnabled(boolean enabled) { this.enabled = enabled; }
 }

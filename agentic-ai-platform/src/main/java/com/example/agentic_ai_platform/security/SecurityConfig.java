@@ -23,9 +23,12 @@ public class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers(org.springframework.http.HttpMethod.OPTIONS, "/**").permitAll()
-                        .requestMatchers("/api/auth/**").permitAll()
+                        .requestMatchers("/api/auth/login", "/api/auth/register", "/api/auth/refresh", "/api/auth/logout").permitAll()
+                        .requestMatchers("/api/auth/switch-tenant", "/api/auth/admin/**").hasRole("SUPER_ADMIN")
                         .requestMatchers("/api/public/**").permitAll()
+                        .requestMatchers("/blogs", "/blogs/**").permitAll()
                         .requestMatchers("/api/marketing/campaigns/senders").permitAll()
+                        .requestMatchers("/api/operations/**", "/api/strategy/**", "/api/finance/**", "/api/hr/**", "/api/security/**").hasAnyRole("SUPER_ADMIN", "ADMIN", "USER")
                         .requestMatchers("/", "/index.html", "/*.html", "/css/**", "/js/**", "/favicon.ico", "/error").permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(resourceServer -> resourceServer

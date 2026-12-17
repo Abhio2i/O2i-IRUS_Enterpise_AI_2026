@@ -250,6 +250,10 @@ export const marketingSlice = createSlice({
       if (c) c.status = 'REVISION_REQUESTED';
     },
     createCampaign: (state, action) => { state.campaigns.unshift(action.payload); },
+    deleteCampaignLocal: (state, action) => {
+      const id = action.payload;
+      state.campaigns = state.campaigns.filter(c => c.id !== id && c.campaignId !== id);
+    },
     setFilterSegment: (state, action) => { state.activeFilterSegment = action.payload; },
     updateLeadStatus: (state, action) => {
       const { id, status, pipeline } = action.payload;
@@ -303,7 +307,7 @@ export const marketingSlice = createSlice({
 });
 
 export const {
-  approveCampaign, rejectCampaign, createCampaign, setFilterSegment,
+  approveCampaign, rejectCampaign, createCampaign, deleteCampaignLocal, setFilterSegment,
   updateLeadStatus, addLeadInteraction,
   markNotificationRead, markAllNotificationsRead, addNotification,
   updateProposalStatus, syncBrochure, syncCatalog, triggerSeoUpdate, updateListStatus,

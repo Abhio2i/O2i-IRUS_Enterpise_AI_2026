@@ -3,10 +3,13 @@ package com.example.agentic_ai_platform.marketing.service;
 import com.example.agentic_ai_platform.marketing.entity.MarketingCampaignReply;
 import com.example.agentic_ai_platform.marketing.entity.MarketingContact;
 import com.example.agentic_ai_platform.marketing.entity.MarketingCampaignEvent;
+import com.example.agentic_ai_platform.marketing.entity.MarketingProposal;
 import com.example.agentic_ai_platform.marketing.repository.MarketingCampaignEventRepository;
 import com.example.agentic_ai_platform.marketing.repository.MarketingCampaignReplyRepository;
 import com.example.agentic_ai_platform.marketing.repository.MarketingContactRepository;
+import com.example.agentic_ai_platform.marketing.repository.MarketingProposalRepository;
 import jakarta.mail.Address;
+import jakarta.mail.FetchProfile;
 import jakarta.mail.Folder;
 import jakarta.mail.Message;
 import jakarta.mail.Multipart;
@@ -14,14 +17,19 @@ import jakarta.mail.Part;
 import jakarta.mail.Session;
 import jakarta.mail.Store;
 import jakarta.mail.internet.InternetAddress;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -34,38 +42,60 @@ public class EmailReplySyncService {
     private final MarketingCampaignReplyRepository replyRepository;
     private final MarketingContactRepository contactRepository;
     private final MarketingCampaignEventRepository eventRepository;
-
-    @Value("${app.mail.imap.host:${spring.mail.host:}}")
-    private String imapHost;
-
-    @Value("${app.mail.imap.port:993}")
-    private int imapPort;
-
-    @Value("${app.mail.imap.username:${spring.mail.username:}}")
-    private String imapUsername;
-
-    @Value("${app.mail.imap.password:${spring.mail.password:}}")
-    private String imapPassword;
-
-    @Value("${app.mail.imap.folder:INBOX}")
-    private String imapFolder;
-
-    @Value("${app.mail.imap.enabled:true}")
-    private boolean imapEnabled;
+    private final MarketingProposalRepository proposalRepository;
+    private final TenantMailService tenantMailService;
+    private final ConcurrentHashMap<UUID, Instant> lastSyncByTenant = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<UUID, ReentrantLock> tenantLocks = new ConcurrentHashMap<>();
 
     public EmailReplySyncService(MarketingCampaignReplyRepository replyRepository,
                                  MarketingContactRepository contactRepository,
-                                 MarketingCampaignEventRepository eventRepository) {
+                                 MarketingCampaignEventRepository eventRepository,
+                                 MarketingProposalRepository proposalRepository,
+                                 TenantMailService tenantMailService) {
         this.replyRepository = replyRepository;
         this.contactRepository = contactRepository;
         this.eventRepository = eventRepository;
+        this.proposalRepository = proposalRepository;
+        this.tenantMailService = tenantMailService;
+    }
+
+    public void syncRepliesIfStale(UUID tenantId, long minIntervalSeconds) {
+        Instant last = lastSyncByTenant.get(tenantId);
+        if (last != null && Instant.now().minusSeconds(minIntervalSeconds).isBefore(last)) {
+            return;
+        }
+        ReentrantLock lock = tenantLocks.computeIfAbsent(tenantId, k -> new ReentrantLock());
+        if (!lock.tryLock()) {
+            return; // another thread is already syncing this tenant
+        }
+        try {
+            Instant recheck = lastSyncByTenant.get(tenantId);
+            if (recheck != null && Instant.now().minusSeconds(minIntervalSeconds).isBefore(recheck)) {
+                return;
+            }
+            syncReplies(tenantId);
+        } finally {
+            lock.unlock();
+        }
     }
 
     public Map<String, Object> syncReplies(UUID tenantId) {
+        ReentrantLock lock = tenantLocks.computeIfAbsent(tenantId, k -> new ReentrantLock());
+        lock.lock();
+        try {
+            return doSyncReplies(tenantId);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private Map<String, Object> doSyncReplies(UUID tenantId) {
+        lastSyncByTenant.put(tenantId, Instant.now());
         Map<String, Object> result = new HashMap<>();
-        if (!imapEnabled || imapHost == null || imapHost.isBlank() || imapUsername == null || imapUsername.isBlank()) {
+        TenantMailService.ResolvedImapContext imap = tenantMailService.resolveImapContext(tenantId);
+        if (!imap.enabled() || imap.host().isBlank() || imap.username().isBlank() || imap.password().isBlank()) {
             result.put("status", "DISABLED");
-            result.put("message", "IMAP sync is not configured on this server");
+            result.put("message", "IMAP sync is not configured for this workspace");
             result.put("newReplies", 0);
             result.put("totalReplies", replyRepository.countByTenantId(tenantId));
             return result;
@@ -73,10 +103,14 @@ public class EmailReplySyncService {
 
         int newRepliesCount = 0;
 
-        // Ensure any existing replying contacts have confirmed OPEN events
+        // Clean up any previously imported bounce/failed-delivery messages and backfill OPEN events
         try {
             List<MarketingCampaignReply> existingReplies = replyRepository.findAllByTenantIdOrderByReceivedAtDesc(tenantId);
             for (MarketingCampaignReply rep : existingReplies) {
+                if (isBounceOrFailedDelivery(rep.getSenderEmail(), rep.getSubject())) {
+                    replyRepository.delete(rep);
+                    continue;
+                }
                 if (rep.getSenderEmail() != null && !rep.getSenderEmail().isBlank()) {
                     if (!eventRepository.existsByTenantIdAndEventTypeAndContactEmail(tenantId, "OPEN", rep.getSenderEmail())) {
                         MarketingCampaignEvent openEvent = new MarketingCampaignEvent(
@@ -96,6 +130,12 @@ public class EmailReplySyncService {
         } catch (Exception backfillEx) {
             log.debug("Backfill open event note: {}", backfillEx.getMessage());
         }
+
+        String imapHost = imap.host();
+        int imapPort = imap.port();
+        String imapUsername = imap.username();
+        String imapPassword = imap.password();
+        String imapFolder = imap.folder();
 
         Store store = null;
         Folder folder = null;
@@ -117,9 +157,17 @@ public class EmailReplySyncService {
             folder.open(Folder.READ_ONLY);
 
             int totalMsgs = folder.getMessageCount();
-            int startIdx = Math.max(1, totalMsgs - 100); // scan last 100 emails
+            int startIdx = Math.max(1, totalMsgs - 250); // scan last 250 emails
 
-            Message[] messages = folder.getMessages(startIdx, totalMsgs);
+            Message[] messages = totalMsgs > 0 ? folder.getMessages(startIdx, totalMsgs) : new Message[0];
+            if (messages.length > 0) {
+                FetchProfile fp = new FetchProfile();
+                fp.add(FetchProfile.Item.ENVELOPE);
+                fp.add("Message-ID");
+                fp.add("In-Reply-To");
+                fp.add("References");
+                folder.fetch(messages, fp);
+            }
 
             List<MarketingContact> tenantContacts = contactRepository.findAllByTenantIdOrderByCreatedAtDesc(tenantId);
             Map<String, MarketingContact> contactByEmail = new HashMap<>();
@@ -129,11 +177,27 @@ public class EmailReplySyncService {
                 }
             }
 
+            List<MarketingProposal> tenantProposals = proposalRepository.findAllByTenantIdOrderByUpdatedAtDesc(tenantId);
+            Map<String, MarketingProposal> proposalByEmail = new HashMap<>();
+            for (MarketingProposal p : tenantProposals) {
+                if (p.getContactEmail() != null && !p.getContactEmail().isBlank()) {
+                    proposalByEmail.put(p.getContactEmail().toLowerCase(Locale.ROOT).trim(), p);
+                }
+            }
+
             for (int i = messages.length - 1; i >= 0; i--) {
                 Message msg = messages[i];
                 try {
                     String[] msgIdHeaders = msg.getHeader("Message-ID");
-                    String rawMsgId = (msgIdHeaders != null && msgIdHeaders.length > 0) ? msgIdHeaders[0].trim() : "msg-" + msg.getMessageNumber() + "-" + msg.getSentDate().getTime();
+                    long fallbackTs = msg.getSentDate() != null ? msg.getSentDate().getTime()
+                            : (msg.getReceivedDate() != null ? msg.getReceivedDate().getTime() : System.currentTimeMillis());
+                    String rawMsgId = (msgIdHeaders != null && msgIdHeaders.length > 0 && msgIdHeaders[0] != null && !msgIdHeaders[0].isBlank())
+                            ? msgIdHeaders[0].trim()
+                            : "msg-" + msg.getMessageNumber() + "-" + fallbackTs;
+                    if (rawMsgId.length() > 250) {
+                        rawMsgId = "sha256-" + HexFormat.of().formatHex(
+                                MessageDigest.getInstance("SHA-256").digest(rawMsgId.getBytes(StandardCharsets.UTF_8)));
+                    }
 
                     if (replyRepository.existsByTenantIdAndMessageId(tenantId, rawMsgId)) {
                         continue;
@@ -151,8 +215,13 @@ public class EmailReplySyncService {
                         senderEmail = fromAddresses[0].toString().toLowerCase(Locale.ROOT).trim();
                     }
 
-                    // Ignore outgoing emails from our own mailbox
-                    if (senderEmail.equalsIgnoreCase(imapUsername) || senderEmail.contains("mailer-daemon") || senderEmail.contains("postmaster")) {
+                    String subject = msg.getSubject() != null ? msg.getSubject() : "No Subject";
+                    if (isBounceOrFailedDelivery(senderEmail, subject)) {
+                        continue;
+                    }
+
+                    // Only ignore outgoing emails sent by our own mailbox
+                    if (senderEmail.isBlank() || senderEmail.equalsIgnoreCase(imapUsername)) {
                         continue;
                     }
 
@@ -167,8 +236,15 @@ public class EmailReplySyncService {
                             senderName = (matchedContact.getFirstName() + " " + (matchedContact.getLastName() != null ? matchedContact.getLastName() : "")).trim();
                         }
                     } else {
-                        // Check if domain matches any contact
-                        if (senderEmail.contains("@")) {
+                        // Check if sender matches any Proposal contact
+                        MarketingProposal matchedProposal = proposalByEmail.get(senderEmail);
+                        if (matchedProposal != null) {
+                            schoolName = matchedProposal.getClientCompany() != null ? matchedProposal.getClientCompany() : "";
+                            if (senderName.isBlank() && matchedProposal.getContactName() != null) {
+                                senderName = matchedProposal.getContactName();
+                            }
+                        } else if (senderEmail.contains("@")) {
+                            // Check if domain matches any contact or proposal
                             String senderDomain = senderEmail.substring(senderEmail.indexOf("@") + 1);
                             for (MarketingContact c : tenantContacts) {
                                 if (c.getEmail() != null && c.getEmail().toLowerCase(Locale.ROOT).endsWith("@" + senderDomain)) {
@@ -178,24 +254,34 @@ public class EmailReplySyncService {
                                     break;
                                 }
                             }
+                            if (schoolName.isBlank()) {
+                                for (MarketingProposal p : tenantProposals) {
+                                    if (p.getContactEmail() != null && p.getContactEmail().toLowerCase(Locale.ROOT).endsWith("@" + senderDomain)) {
+                                        schoolName = p.getClientCompany() != null ? p.getClientCompany() : "";
+                                        break;
+                                    }
+                                }
+                            }
                         }
                     }
 
-                    // Only import if this email is associated with our leads / contacts OR is an inbound reply
                     String[] inReplyToHeaders = msg.getHeader("In-Reply-To");
                     String inReplyTo = (inReplyToHeaders != null && inReplyToHeaders.length > 0) ? inReplyToHeaders[0].trim() : null;
-
-                    // If not directly in our contact list and not an in-reply-to, skip general spam/newsletters
-                    if (matchedContact == null && inReplyTo == null) {
-                        continue;
+                    if (inReplyTo == null || inReplyTo.isBlank()) {
+                        String[] refHeaders = msg.getHeader("References");
+                        if (refHeaders != null && refHeaders.length > 0 && refHeaders[0] != null && !refHeaders[0].isBlank()) {
+                            inReplyTo = refHeaders[0].trim();
+                        }
                     }
 
                     if (schoolName.isBlank() && senderEmail.contains("@")) {
-                        String domainPart = senderEmail.substring(senderEmail.indexOf("@") + 1).replace(".com", "").replace(".ca", "").replace(".org", "");
-                        schoolName = Character.toUpperCase(domainPart.charAt(0)) + domainPart.substring(1);
+                        String domainPart = senderEmail.substring(senderEmail.indexOf("@") + 1)
+                                .replace(".com", "").replace(".ca", "").replace(".org", "").replace(".in", "");
+                        if (!domainPart.isBlank()) {
+                            schoolName = Character.toUpperCase(domainPart.charAt(0)) + domainPart.substring(1);
+                        }
                     }
 
-                    String subject = msg.getSubject() != null ? msg.getSubject() : "No Subject";
                     String body = extractBodyText(msg);
                     String cleanReply = extractCleanReply(body);
                     String snippet = cleanReply.length() > 240 ? cleanReply.substring(0, 240) + "..." : cleanReply;
@@ -211,16 +297,16 @@ public class EmailReplySyncService {
                             tenantId,
                             null, // campaignId can be linked via inReplyTo if formatted
                             contactId,
-                            senderEmail,
-                            senderName,
-                            imapUsername,
-                            subject,
-                            snippet,
+                            truncate(senderEmail, 320),
+                            truncate(senderName, 200),
+                            truncate(imapUsername, 320),
+                            truncate(subject, 500),
+                            truncate(snippet, 1000),
                             body,
                             null,
-                            rawMsgId,
-                            inReplyTo,
-                            schoolName,
+                            truncate(rawMsgId, 255),
+                            truncate(inReplyTo, 255),
+                            truncate(schoolName, 200),
                             receivedAt
                     );
 
@@ -259,6 +345,7 @@ public class EmailReplySyncService {
                 }
             }
 
+            lastSyncByTenant.put(tenantId, Instant.now());
             result.put("status", "SUCCESS");
             result.put("message", "IMAP sync completed successfully");
             result.put("newReplies", newRepliesCount);
@@ -285,21 +372,28 @@ public class EmailReplySyncService {
 
     private String extractBodyText(Part part) throws Exception {
         if (part.isMimeType("text/plain")) {
-            return (String) part.getContent();
+            Object content = part.getContent();
+            return content != null ? content.toString() : "";
         } else if (part.isMimeType("text/html")) {
-            String html = (String) part.getContent();
+            Object content = part.getContent();
+            String html = content != null ? content.toString() : "";
             return html.replaceAll("<[^>]*>", " ").replaceAll("\\s+", " ").trim();
         } else if (part.isMimeType("multipart/*")) {
             Multipart mp = (Multipart) part.getContent();
-            StringBuilder sb = new StringBuilder();
+            String htmlFallback = "";
             for (int i = 0; i < mp.getCount(); i++) {
-                String sub = extractBodyText(mp.getBodyPart(i));
-                if (!sub.isBlank()) {
-                    sb.append(sub).append("\n");
-                    break; // prefer first plain text part
+                var bp = mp.getBodyPart(i);
+                if (bp.isMimeType("text/plain")) {
+                    String sub = extractBodyText(bp);
+                    if (!sub.isBlank()) return sub.trim();
+                } else {
+                    String sub = extractBodyText(bp);
+                    if (!sub.isBlank() && htmlFallback.isBlank()) {
+                        htmlFallback = sub.trim();
+                    }
                 }
             }
-            return sb.toString().trim();
+            return htmlFallback;
         }
         return "";
     }
@@ -325,5 +419,27 @@ public class EmailReplySyncService {
             }
         }
         return normalized.trim();
+    }
+
+    private boolean isBounceOrFailedDelivery(String senderEmail, String subject) {
+        String sender = senderEmail != null ? senderEmail.toLowerCase(Locale.ROOT) : "";
+        String subj = subject != null ? subject.toLowerCase(Locale.ROOT) : "";
+        if (sender.contains("mailer-daemon")
+                || sender.contains("postmaster")
+                || sender.startsWith("bounce")
+                || sender.contains("+bounces")) {
+            return true;
+        }
+        return subj.contains("mail delivery failed")
+                || subj.contains("undelivered mail returned")
+                || subj.contains("delivery status notification")
+                || subj.contains("undeliverable")
+                || subj.contains("failure notice")
+                || subj.contains("returned mail");
+    }
+
+    private String truncate(String val, int maxLen) {
+        if (val == null) return null;
+        return val.length() <= maxLen ? val : val.substring(0, maxLen);
     }
 }

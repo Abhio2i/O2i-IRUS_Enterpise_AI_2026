@@ -53,6 +53,10 @@ import {
   HardDrive,
   Building2,
   Mail,
+  MessageSquare,
+  Send,
+  Rss,
+  Sparkles,
 } from 'lucide-react';
 import { toggleTheme } from '../store/themeSlice';
 
@@ -90,8 +94,12 @@ const AGENTS = [
       { id: 'marketing.lists',        label: 'Customer Lists',      icon: List },
       { id: 'marketing.recs',         label: 'Recommendations',     icon: Lightbulb },
       { id: 'marketing.collateral',   label: 'Brochures & Catalogs',icon: BookMarked },
+      { id: 'marketing.blogs',        label: 'Blogs',               icon: BookOpen },
+      { id: 'marketing.blogStudio',   label: 'Blog Studio',         icon: Sparkles },
       { id: 'marketing.seo',          label: 'SEO Keywords',        icon: Search },
       { id: 'marketing.studio',       label: 'Email Sender',        icon: Mail },
+      { id: 'marketing.linkedin',     label: 'LinkedIn DM Studio',  icon: Send },
+      { id: 'marketing.chatbot',      label: 'Chatbot Monitor',     icon: MessageSquare },
       { id: 'marketing.customer360',  label: 'Customer 360',        icon: UserSquare2 },
       { id: 'marketing.scoring',      label: 'Predictive Scoring',  icon: Target },
       { id: 'marketing.attribution',  label: 'Attribution & ROI',   icon: PieChart },
@@ -157,7 +165,7 @@ const AGENTS = [
       { id: 'security.personnel',      label: 'Personnel Safety',      icon: Users },
       { id: 'security.equipment',      label: 'Equipment Security',    icon: HardDrive },
       { id: 'security.infrastructure', label: 'Infrastructure',        icon: Building2 },
-      { id: 'security.sentry',         label: 'Sentry Console (9090)', icon: ShieldAlert },
+      { id: 'security.sentry',         label: 'Sentry Console',        icon: ShieldAlert },
     ],
   },
 ];
@@ -167,11 +175,24 @@ export const Sidebar = () => {
   const sidebarOpen = useSelector((s) => s.navigation.sidebarOpen);
   const activeRoute = useSelector((s) => s.navigation.activeRoute);
   const orgConfig = useSelector((s) => s.navigation.orgConfig);
+  const authUser = useSelector((s) => s.auth.user);
   const theme = useSelector((s) => s.theme.mode);
   const exceptions = useSelector((s) => s.operations.exceptions);
 
+  const isMarketingClient = authUser?.role === 'MARKETING_CLIENT';
+  const visibleAgents = isMarketingClient
+    ? AGENTS.filter((a) => a.id === 'marketing')
+    : AGENTS;
+
   // Track which agent groups are expanded
-  const [expandedAgents, setExpandedAgents] = useState({ operations: false, marketing: false, strategy: false, finance: false, hr: false, security: true });
+  const [expandedAgents, setExpandedAgents] = useState({
+    operations: false,
+    marketing: isMarketingClient,
+    strategy: false,
+    finance: false,
+    hr: false,
+    security: !isMarketingClient,
+  });
 
   const activeParentId = activeRoute.split('.')[0];
 
@@ -214,20 +235,20 @@ export const Sidebar = () => {
     <aside className={`sidebar ${sidebarOpen ? '' : 'collapsed'}`}>
       {/* Brand */}
       <div className="sidebar-brand">
-        <div className="brand-mark">{orgConfig.shortName}</div>
+        <div className="brand-mark">{isMarketingClient && authUser?.tenantName ? authUser.tenantName.slice(0, 2).toUpperCase() : orgConfig.shortName}</div>
         {sidebarOpen && (
           <div className="brand-text">
-            <h1>{orgConfig.name}</h1>
-            <p>{orgConfig.tagline}</p>
+            <h1>{isMarketingClient && authUser?.tenantName ? authUser.tenantName : orgConfig.name}</h1>
+            <p>{isMarketingClient ? 'Marketing Workspace' : orgConfig.tagline}</p>
           </div>
         )}
       </div>
 
       {/* Nav scroll */}
       <div className="sidebar-scroll">
-        {sidebarOpen && <div className="sidebar-section-label">AI Agents</div>}
+        {sidebarOpen && <div className="sidebar-section-label">{isMarketingClient ? 'Marketing Suite' : 'AI Agents'}</div>}
 
-        {AGENTS.map((agent) => {
+        {visibleAgents.map((agent) => {
           const Icon = agent.icon;
           const isActiveParent = activeParentId === agent.id;
           const isExpanded = expandedAgents[agent.id] && sidebarOpen;

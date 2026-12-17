@@ -93,7 +93,7 @@ export const TaxesPage = () => {
               marginBottom: 8,
             }}
           >
-            <Scale size={13} /> Finance · Fiscal & Statutory Tax Compliance [FIN-TAX]
+            <Scale size={13} /> Finance · Fiscal & Statutory Tax Compliance
           </div>
           <h2 style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.025em', margin: '4px 0 6px 0', color: 'var(--text-primary)' }}>
             Corporate Taxes & Fiscal Compliance

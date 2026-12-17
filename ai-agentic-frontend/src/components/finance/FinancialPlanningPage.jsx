@@ -96,7 +96,7 @@ export const FinancialPlanningPage = () => {
               marginBottom: 8,
             }}
           >
-            <LineChart size={13} /> Finance · Multi-Horizon Financial Modeling & Sensitivity Analysis [FIN-PLAN]
+            <LineChart size={13} /> Finance · Financial Modeling & Sensitivity Analysis
           </div>
           <h2 style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.025em', margin: '4px 0 6px 0', color: 'var(--text-primary)' }}>
             Financial Projections & Strategic Planning
@@ -281,7 +281,7 @@ export const FinancialPlanningPage = () => {
         <div style={{ background: 'var(--bg-elevated)', padding: '16px 20px', borderRadius: 8, marginBottom: 16 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
             <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
-              Simulated Annual Revenue Growth Rate (% YoY):
+              Projected Annual Revenue Growth Rate (% YoY):
             </span>
             <span style={{ fontSize: 16, fontWeight: 800, color: '#22c55e', fontFamily: 'JetBrains Mono, monospace' }}>
               +{simulatedGrowth}%

@@ -235,7 +235,7 @@ export const Customer360Page = () => {
             className="btn btn-ghost btn-sm"
             onClick={fetchAccounts}
             disabled={loading}
-            title="Refresh accounts from backend"
+            title="Refresh accounts"
           >
             <RefreshCw size={13} className={loading ? 'spin' : ''} /> Refresh
           </button>
@@ -530,7 +530,7 @@ export const Customer360Page = () => {
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 140px 140px auto', gap: 8, alignItems: 'center', marginBottom: 6 }}>
                     <input
                       className="input"
-                      placeholder="Offer Title (e.g. Process Mining Kafka Connector)"
+                      placeholder="Offer Title (e.g. Enterprise Analytics Expansion)"
                       value={newOffer.title}
                       onChange={e => setNewOffer({ ...newOffer, title: e.target.value })}
                       style={{ margin: 0, fontSize: 12 }}

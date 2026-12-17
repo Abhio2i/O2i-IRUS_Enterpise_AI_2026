@@ -3,9 +3,9 @@ import { useSelector } from 'react-redux';
 import { ArrowRight } from 'lucide-react';
 
 const MODELS = [
-  { name: 'LEAD-CONV-V2', target: 'Enterprise Opportunity Win Probability', accuracy: '94.2% ROC-AUC', runtime: 'FastAPI Python / ONNX Runtime', signals: ['Firmographic scale', 'API doc reads', 'Inbound RFP triggers', 'Whitepaper downloads'] },
-  { name: 'CHURN-RADAR-V1', target: '90-Day Cancellation / Contraction Risk', accuracy: '91.8% F1-Score', runtime: 'Spring AI + ONNX Embedded', signals: ['Drop in doc volume', 'Exception lag', 'Support escalations', 'License utilization'] },
-  { name: 'NBO-RECOMMENDER', target: 'Next-Best-Offer Upsell Recommendations', accuracy: '88.5% Acceptance Rate', runtime: 'Graph Collaborative Filter (Neo4j)', signals: ['Pillar adoption maturity', 'Value Contribution nodes', 'Process bottleneck type'] },
+  { name: 'LEAD-CONV-V2', target: 'Enterprise Opportunity Win Probability', accuracy: '94.2% ROC-AUC', runtime: 'Neural Scoring Engine', signals: ['Firmographic scale', 'Product doc reads', 'Inbound RFP triggers', 'Whitepaper downloads'] },
+  { name: 'CHURN-RADAR-V1', target: '90-Day Cancellation / Contraction Risk', accuracy: '91.8% F1-Score', runtime: 'Predictive Churn Engine', signals: ['Drop in doc volume', 'Exception lag', 'Support escalations', 'License utilization'] },
+  { name: 'NBO-RECOMMENDER', target: 'Next-Best-Offer Upsell Recommendations', accuracy: '88.5% Acceptance Rate', runtime: 'Graph Recommendation Engine', signals: ['Pillar adoption maturity', 'Value Contribution nodes', 'Process bottleneck type'] },
 ];
 
 export const PredictiveScoringPage = () => {
@@ -17,7 +17,7 @@ export const PredictiveScoringPage = () => {
         <div className="page-title-block">
           <div className="page-tag">Marketing · Predictive Scoring Radar</div>
           <h2>Predictive Lead, Churn & NBO Scoring</h2>
-          <p>Machine learning models continuously score enterprise accounts for conversion likelihood, churn risk, and next-best-offer fit using ONNX inference engines embedded into the platform runtime.</p>
+          <p>Machine learning models continuously score enterprise accounts for conversion likelihood, churn risk, and next-best-offer fit.</p>
         </div>
       </div>
 

@@ -409,13 +409,11 @@ export const CustomerListsPage = () => {
           <div className="page-tag">Marketing · Audience Intelligence</div>
           <h2>Target Customer Lists</h2>
           <p>
-            AI-curated and enterprise customer segments — synchronized with the Spring Boot
-            marketing engine at <code>/api/marketing/customer-lists</code>.
-            Import CSV contacts, then generate lists using AI or create them manually.
+            AI-curated and enterprise customer segments. Import CSV contacts, then generate targeted lists using AI or create them manually.
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <button className="btn btn-ghost btn-sm" onClick={handleFetchLists} disabled={loading} title="Sync from backend">
+          <button className="btn btn-ghost btn-sm" onClick={handleFetchLists} disabled={loading} title="Refresh customer lists">
             <RefreshCw size={13} style={loading ? { animation: 'spin 1s linear infinite' } : {}} /> Refresh
           </button>
           <button className="btn btn-ghost btn-sm" onClick={() => setIsImportOpen(true)} title="Import CSV contacts">
@@ -683,8 +681,7 @@ export const CustomerListsPage = () => {
             <div>
               <div className="card-title"><Users size={14} /> Imported Contacts</div>
               <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
-                All tenant contacts available to AI list generation across folders.
-                <span className="mono" style={{ marginLeft: 6, fontSize: 11, color: 'var(--text-muted)' }}>GET /api/marketing/contacts</span>
+                All organization contacts available for AI segmentation across folders.
               </div>
             </div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -1036,8 +1033,7 @@ export const CustomerListsPage = () => {
                   <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>AI Customer List Generator</h3>
                 </div>
                 <p style={{ margin: 0, fontSize: 12, color: 'var(--text-secondary)' }}>
-                  Groq selects matching records from your imported contacts — it never invents data.
-                  Requires <code>GROQ_API_KEY</code> on the backend.
+                  AI selects matching records directly from your imported contacts without inventing data.
                 </p>
               </div>
               {!aiLoading && <button className="btn btn-ghost btn-sm" onClick={() => setIsAiOpen(false)}><X size={16} /></button>}

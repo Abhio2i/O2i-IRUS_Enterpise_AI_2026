@@ -39,6 +39,16 @@ public class MarketingProposal {
     }
     public UUID getId(){return id;} public UUID getTenantId(){return tenantId;} public String getClientCompany(){return clientCompany;} public String getContactName(){return contactName;} public String getContactEmail(){return contactEmail;} public String getIndustry(){return industry;} public String getUseCase(){return useCase;} public String getServicesJson(){return servicesJson;} public BigDecimal getBudget(){return budget;} public String getTimeline(){return timeline;} public String getContentJson(){return contentJson;} public String getStatus(){return status;} public int getWinProbability(){return winProbability;} public String getNextAction(){return nextAction;} public LocalDate getFollowUpDate(){return followUpDate;} public Instant getSentAt(){return sentAt;} public Instant getUpdatedAt(){return updatedAt;}
     public void setStatus(String status){if(status!=null&&!status.isBlank()){this.status=status.trim().toUpperCase();this.updatedAt=Instant.now();}}
-    public void update(String contentJson, String status, int probability, String action, LocalDate followUp){this.contentJson=contentJson; if(status!=null)this.status=status; this.winProbability=probability; this.nextAction=action; this.followUpDate=followUp; this.updatedAt=Instant.now();}
+    public void update(String contentJson, String status, int probability, String action, LocalDate followUp){this.contentJson=contentJson; if(status!=null)this.status=status; this.winProbability=probability; if(action!=null)this.nextAction=action; if(followUp!=null)this.followUpDate=followUp; this.updatedAt=Instant.now();}
+    public void updateCoreFields(String clientCompany, String contactName, String contactEmail, String industry, String useCase, BigDecimal budget, String timeline) {
+        if (clientCompany != null && !clientCompany.isBlank()) this.clientCompany = clientCompany.trim();
+        if (contactName != null && !contactName.isBlank()) this.contactName = contactName.trim();
+        if (contactEmail != null && !contactEmail.isBlank()) this.contactEmail = contactEmail.trim().toLowerCase();
+        if (industry != null && !industry.isBlank()) this.industry = industry.trim();
+        if (useCase != null && !useCase.isBlank()) this.useCase = useCase.trim();
+        if (budget != null && budget.compareTo(BigDecimal.ZERO) > 0) this.budget = budget;
+        if (timeline != null && !timeline.isBlank()) this.timeline = timeline.trim();
+        this.updatedAt = Instant.now();
+    }
     public void markSent(){this.status="SENT";this.sentAt=Instant.now();this.updatedAt=this.sentAt;}
 }

@@ -92,14 +92,17 @@ export const LoginPage = () => {
           email: regRes.email || email.trim(),
           displayName: regRes.displayName || safeDisplayName,
           tenantId: regRes.tenantId || effectiveTenantId,
-          role: regRes.role || 'USER',
+          homeTenantId: regRes.homeTenantId || regRes.tenantId || effectiveTenantId,
+          tenantName: regRes.tenantName || 'Workspace',
+          tenantSlug: regRes.tenantSlug || '',
+          role: regRes.role || 'MARKETING_CLIENT',
           lastLogin: new Date().toISOString(),
         };
 
         dispatch(setAuthenticatedUser(userObj));
       } else {
         const res = await login({
-          tenantId: effectiveTenantId,
+          tenantId: showTenantField ? (tenantId.trim() || null) : null,
           email: email.trim(),
           password,
         });
@@ -109,7 +112,10 @@ export const LoginPage = () => {
           email: res.email || email.trim(),
           displayName: res.displayName || (email.split('@')[0] === 'admin' ? 'Administrator' : email.split('@')[0]),
           tenantId: res.tenantId || effectiveTenantId,
-          role: res.role || 'USER',
+          homeTenantId: res.homeTenantId || res.tenantId || effectiveTenantId,
+          tenantName: res.tenantName || 'Workspace',
+          tenantSlug: res.tenantSlug || '',
+          role: res.role || 'SUPER_ADMIN',
           lastLogin: new Date().toISOString(),
         };
 
@@ -130,7 +136,7 @@ export const LoginPage = () => {
       console.error('[AUTH ERROR]:', err);
       let msg = err.message || 'Authentication failed. Please verify your credentials.';
       if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
-        msg = `Unable to connect to the authentication server at ${BACKEND_URL}. Please verify backend is running.`;
+        msg = 'Unable to connect to the authentication service. Please check your connection and try again.';
       }
       setErrorMsg(msg);
       dispatch(setAuthError(msg));
@@ -233,7 +239,7 @@ export const LoginPage = () => {
         {/* Feature Highlights */}
         <div style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', gap: 18 }}>
           {[
-            { title: 'End-to-End Document Ingestion', desc: 'Spring AI + Apache Tika automated extraction pipeline' },
+            { title: 'End-to-End Document Ingestion', desc: 'Automated multi-format extraction, validation, and routing pipeline' },
             { title: 'Zero-Trust Architecture', desc: 'Tenant-isolated sessions with cryptographic audit validation' },
             { title: 'Enterprise Password Standard', desc: 'Compliant with enterprise 8–72 character security policy' },
           ].map((item, idx) => (

@@ -36,6 +36,7 @@ agentic-ai-platform/postgres-data/
 # ─── Frontend (Node.js / React) ───
 ai-agentic-frontend/node_modules/
 ai-agentic-frontend/dist/
+ai-agentic-frontend/dist.tar.gz
 ai-agentic-frontend/dist-ssr/
 *.local
 

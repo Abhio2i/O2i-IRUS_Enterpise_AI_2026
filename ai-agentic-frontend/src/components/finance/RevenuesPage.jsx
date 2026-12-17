@@ -171,7 +171,7 @@ export const RevenuesPage = () => {
               marginBottom: 8,
             }}
           >
-            <TrendingUp size={13} /> Finance · Project-Based Revenue & Contract ARR [REV-PRJ]
+            <TrendingUp size={13} /> Finance · Project-Based Revenue & Contract ARR
           </div>
           <h2 style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.025em', margin: '4px 0 6px 0', color: 'var(--text-primary)' }}>
             Revenues (Enterprise Projects)

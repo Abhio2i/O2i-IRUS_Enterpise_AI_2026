@@ -69,13 +69,13 @@ export const KnowledgeAssistantPage = () => {
     <div>
       <div className="page-header">
         <div className="page-title-block">
-          <div className="page-tag">Operations · Knowledge Assistant [OPS-5]</div>
+          <div className="page-tag">Operations · Knowledge Assistant</div>
           <h2>Enterprise Policy & SOP Assistant</h2>
           <p>
-            Zero-hallucination policy Q&amp;A grounded strictly in your verified enterprise SOPs, compliance manuals, and governance documents via pgvector RAG retrieval.
+            Citation-backed policy Q&amp;A grounded strictly in your verified enterprise SOPs, compliance manuals, and governance documents.
           </p>
         </div>
-        <span className="badge" style={{ flexShrink: 0 }}>pgvector RAG · ACTIVE</span>
+        <span className="badge" style={{ flexShrink: 0 }}>Knowledge Base · ACTIVE</span>
       </div>
 
       {/* Query Input */}

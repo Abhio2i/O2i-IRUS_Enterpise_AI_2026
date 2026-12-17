@@ -87,7 +87,7 @@ export const GoalsPage = () => {
       {/* Page Header */}
       <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16 }}>
         <div className="page-title-block">
-          <div className="page-tag">Leadership & Strategy · Corporate OKRs [STRAT-GOALS]</div>
+          <div className="page-tag">Leadership & Strategy · Corporate OKRs</div>
           <h2>Strategic Goals & Sub-Goals</h2>
           <p>Multi-year corporate objectives, executive pillar ownership, nested key results, and live milestone progress.</p>
         </div>

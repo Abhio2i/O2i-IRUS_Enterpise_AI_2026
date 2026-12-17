@@ -32,7 +32,7 @@ export const GovernanceDrawer = () => {
           {/* Budget Tracker GOV-5 */}
           <div className="card" style={{ marginBottom: 16 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <span style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px', color: 'var(--text-secondary)' }}>AI Model Budget (GOV-5)</span>
+              <span style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px', color: 'var(--text-secondary)' }}>AI Model Budget</span>
               <span className="badge">Cap: ${monthlyBudget.toLocaleString()}/mo</span>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8 }}>
@@ -44,7 +44,7 @@ export const GovernanceDrawer = () => {
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 10, fontSize: 11.5, color: 'var(--text-muted)' }}>
               <span>Total Tokens: <strong className="mono" style={{ color: 'var(--text-primary)' }}>{totalTokensUsed}</strong></span>
-              <span>Routing: <strong style={{ color: 'var(--text-primary)' }}>Spring AI Abstraction</strong></span>
+              <span>Routing: <strong style={{ color: 'var(--text-primary)' }}>Enterprise AI Gateway</strong></span>
             </div>
           </div>
 
@@ -65,7 +65,7 @@ export const GovernanceDrawer = () => {
 
           {/* Audit Stream GOV-2 */}
           <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.6px', color: 'var(--text-muted)', marginBottom: 12 }}>
-            Live Immutable Audit Stream (GOV-2)
+            Live Immutable Audit Stream
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {auditLogs.map((log) => (

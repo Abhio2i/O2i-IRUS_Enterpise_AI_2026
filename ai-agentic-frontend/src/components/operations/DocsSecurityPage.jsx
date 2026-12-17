@@ -88,7 +88,7 @@ export const DocsSecurityPage = () => {
       {/* Page Header */}
       <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16 }}>
         <div className="page-title-block">
-          <div className="page-tag">Operations · Knowledge, SOPs & Security Posture [OPS-SEC]</div>
+          <div className="page-tag">Operations · Knowledge, SOPs & Security Posture</div>
           <h2>Documentation & Data Security Hub</h2>
           <p>Centralized operational runbooks, architecture decision records (ADRs), cryptographic key security, and compliance posture.</p>
         </div>

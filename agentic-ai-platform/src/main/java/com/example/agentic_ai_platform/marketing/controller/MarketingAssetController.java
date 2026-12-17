@@ -53,7 +53,7 @@ public class MarketingAssetController {
     public MarketingAssetResponse upload(@RequestParam MultipartFile file, @RequestParam String type,
             @RequestParam(defaultValue="General") String folder,
             JwtAuthenticationToken auth) {
-        if (!type.equals("BROCHURE") && !type.equals("CATALOG")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Type must be BROCHURE or CATALOG");
+        if (!type.equals("BROCHURE") && !type.equals("CATALOG") && !type.equals("STANDY") && !type.equals("VIDEO")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Type must be BROCHURE, CATALOG, STANDY, or VIDEO");
         if (file.isEmpty() || file.getSize() > MAX_BYTES) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "File is empty or exceeds 20 MiB");
         try {
             UUID tenant = tenant(auth); byte[] bytes = file.getBytes();
@@ -89,7 +89,7 @@ public class MarketingAssetController {
 
     @PutMapping("/{id}") public MarketingAssetResponse update(@PathVariable UUID id, @RequestParam String type,
             JwtAuthenticationToken auth) {
-        if (!type.equals("BROCHURE") && !type.equals("CATALOG")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Type must be BROCHURE or CATALOG");
+        if (!type.equals("BROCHURE") && !type.equals("CATALOG") && !type.equals("STANDY") && !type.equals("VIDEO")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Type must be BROCHURE, CATALOG, STANDY, or VIDEO");
         Document old = asset(auth, id);
         String folder = MarketingAssetResponse.from(old).folder();
         Document updated = documents.save(new Document(old.getId(), old.getTenantId(), old.getOriginalFilename(), old.getContentType(), old.getFileSize(), old.getDocumentType(), folder + "/" + type, old.getUploadedBy(), old.getContentSha256(), old.getExtractedText(), old.getExtractedFields(), old.getFieldConfidences(), old.getOverallConfidence(), old.getStatus(), old.getFlagReason()));

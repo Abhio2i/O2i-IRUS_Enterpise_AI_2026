@@ -92,6 +92,31 @@ export const ProposalsPage = () => {
   // Sending email state
   const [sendingId, setSendingId] = useState(null);
 
+  // Edit Proposal Modal state
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editingProp, setEditingProp] = useState(null);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState('');
+  const [editFormData, setEditFormData] = useState({
+    title: '',
+    platform: '',
+    tenderId: '',
+    clientCompany: '',
+    status: 'ACTIVE',
+    contactName: '',
+    contactEmail: '',
+    industry: '',
+    budget: '',
+    duration: '',
+    startDate: '',
+    endDate: '',
+    demonstrationDate: '',
+    projectStartDate: '',
+    uploadedBy: '',
+    nextAction: '',
+    requirements: ''
+  });
+
   // Form Fields
   const [formData, setFormData] = useState({
     clientCompany: '',
@@ -284,6 +309,76 @@ export const ProposalsPage = () => {
       setTimeout(() => setSuccessToast(''), 3500);
     } catch (err) {
       alert(`Delete failed: ${err.message}`);
+    }
+  };
+
+  const handleOpenEditModal = (prop) => {
+    setEditingProp(prop);
+    setEditError('');
+    const numericBudget = prop.raw?.budget != null
+      ? String(prop.raw.budget)
+      : String(prop.value || '').replace(/[^0-9.]/g, '');
+    setEditFormData({
+      title: prop.title || '',
+      platform: prop.platform || prop.content?.platform || '',
+      tenderId: prop.tenderId || prop.content?.tenderId || '',
+      clientCompany: prop.company || prop.raw?.clientCompany || '',
+      status: prop.status || 'ACTIVE',
+      contactName: prop.contactName || '',
+      contactEmail: prop.contactEmail || '',
+      industry: prop.raw?.industry || '',
+      budget: numericBudget || '50000',
+      duration: prop.duration || prop.raw?.timeline || '',
+      startDate: prop.startDate || '',
+      endDate: prop.endDate || '',
+      demonstrationDate: prop.demonstrationDate || '',
+      projectStartDate: prop.projectStartDate || '',
+      uploadedBy: prop.uploadedBy || '',
+      nextAction: prop.nextAction || '',
+      requirements: prop.requirements || ''
+    });
+    setEditModalOpen(true);
+  };
+
+  const handleEditProposalSubmit = async (e) => {
+    e.preventDefault();
+    if (!editingProp) return;
+    setEditSaving(true);
+    setEditError('');
+    try {
+      const payload = {
+        clientCompany: editFormData.clientCompany.trim(),
+        contactName: editFormData.contactName.trim(),
+        contactEmail: editFormData.contactEmail.trim().toLowerCase(),
+        industry: editFormData.industry.trim(),
+        useCase: editFormData.requirements.trim(),
+        budget: parseFloat(editFormData.budget) || 50000,
+        timeline: editFormData.duration.trim() || '3 Months',
+        status: editFormData.status,
+        nextAction: editFormData.nextAction.trim(),
+        content: {
+          title: editFormData.title.trim(),
+          platform: editFormData.platform.trim(),
+          tenderId: editFormData.tenderId.trim(),
+          duration: editFormData.duration.trim(),
+          startDate: editFormData.startDate.trim(),
+          endDate: editFormData.endDate.trim(),
+          demonstrationDate: editFormData.demonstrationDate.trim(),
+          projectStartDate: editFormData.projectStartDate.trim(),
+          uploadedBy: editFormData.uploadedBy.trim(),
+          requirements: editFormData.requirements.trim()
+        }
+      };
+      await apiUpdateProposal(editingProp.id, payload);
+      setEditModalOpen(false);
+      setEditingProp(null);
+      setSuccessToast(`Proposal "${editFormData.title || editFormData.clientCompany}" updated!`);
+      setTimeout(() => setSuccessToast(''), 3500);
+      fetchLiveProposals();
+    } catch (err) {
+      setEditError(err.message || 'Failed to update proposal');
+    } finally {
+      setEditSaving(false);
     }
   };
 
@@ -746,6 +841,14 @@ ${attachmentNotice}
                         )}
                         <button
                           className="btn btn-xs btn-ghost"
+                          title="Edit Proposal"
+                          onClick={e => { e.stopPropagation(); handleOpenEditModal(prop); }}
+                          style={{ display: 'flex', alignItems: 'center', gap: 4 }}
+                        >
+                          <Edit3 size={11} /> Edit
+                        </button>
+                        <button
+                          className="btn btn-xs btn-ghost"
                           title="Delete Proposal"
                           onClick={e => { e.stopPropagation(); handleDeleteProposal(prop); }}
                           style={{ color: '#ef4444' }}
@@ -769,6 +872,9 @@ ${attachmentNotice}
                 <FileText size={16} /> Proposal Dossier
               </div>
               <div style={{ display: 'flex', gap: 6 }}>
+                <button className="btn btn-ghost btn-xs" onClick={() => handleOpenEditModal(selectedProp)} title="Edit Proposal">
+                  <Edit3 size={13} />
+                </button>
                 <button className="btn btn-ghost btn-xs" onClick={handlePrint} title="Print / Download PDF">
                   <Printer size={13} />
                 </button>
@@ -1387,7 +1493,7 @@ ${attachmentNotice}
                       ✨ AI Reading & Extracting Proposal Parameters...
                     </div>
                     <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
-                      Analyzing document text with Apache Tika & Groq Neural NLP to auto-fill tender ID, start & deadline dates, demo date, budget, duration and scope.
+                      Analyzing document text with AI Document Intelligence to auto-fill tender ID, start & deadline dates, demo date, budget, duration and scope.
                     </div>
                   </div>
                 </div>
@@ -1452,7 +1558,7 @@ ${attachmentNotice}
                   </div>
                 </div>
 
-                {/* Row 2: Client Company & Deal Status */}
+                {/* Row 2: Client Company, Platform & Deal Status */}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                   <div>
                     <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 5, marginBottom: 4 }}>
@@ -1469,21 +1575,35 @@ ${attachmentNotice}
                   </div>
 
                   <div>
-                    <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
-                      Proposal / Deal Status
+                    <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 5, marginBottom: 4 }}>
+                      <Layers size={12} color="#6366f1" /> Platform (Manual Entry)
                     </label>
-                    <select
+                    <input
+                      type="text"
                       className="input"
-                      value={uploadFormData.status}
-                      onChange={e => setUploadFormData({ ...uploadFormData, status: e.target.value })}
-                    >
-                      <option value="ACTIVE">ACTIVE (Active in Pipeline / Ready)</option>
-                      <option value="DRAFT">DRAFT (Drafting & Internal Review)</option>
-                      <option value="UNDER_REVIEW">UNDER REVIEW (Client Evaluation)</option>
-                      <option value="NEGOTIATION">NEGOTIATION (Terms & Pricing)</option>
-                      <option value="SENT">SENT (Transmitted to Client)</option>
-                    </select>
+                      placeholder="e.g. GeM, CPPP, Upwork, LinkedIn, Direct"
+                      value={uploadFormData.platform}
+                      onChange={e => setUploadFormData({ ...uploadFormData, platform: e.target.value })}
+                    />
                   </div>
+                </div>
+
+                {/* Row 2.5: Deal Status */}
+                <div>
+                  <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                    Proposal / Deal Status
+                  </label>
+                  <select
+                    className="input"
+                    value={uploadFormData.status}
+                    onChange={e => setUploadFormData({ ...uploadFormData, status: e.target.value })}
+                  >
+                    <option value="ACTIVE">ACTIVE (Active in Pipeline / Ready)</option>
+                    <option value="DRAFT">DRAFT (Drafting & Internal Review)</option>
+                    <option value="UNDER_REVIEW">UNDER REVIEW (Client Evaluation)</option>
+                    <option value="NEGOTIATION">NEGOTIATION (Terms & Pricing)</option>
+                    <option value="SENT">SENT (Transmitted to Client)</option>
+                  </select>
                 </div>
 
                 {/* Row 3: Submission Start Date & Submission End Date */}
@@ -1647,20 +1767,6 @@ ${attachmentNotice}
                   </div>
                 </div>
 
-                {/* Row 8.5: Platform (Manual Entry) */}
-                <div>
-                  <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 5, marginBottom: 4 }}>
-                    <Layers size={12} color="#6366f1" /> Platform
-                  </label>
-                  <input
-                    type="text"
-                    className="input"
-                    placeholder="e.g. GeM, CPPP, Upwork, LinkedIn, Direct"
-                    value={uploadFormData.platform}
-                    onChange={e => setUploadFormData({ ...uploadFormData, platform: e.target.value })}
-                  />
-                </div>
-
                 {/* Row 9: Services / Products Covered */}
                 <div>
                   <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
@@ -1699,6 +1805,266 @@ ${attachmentNotice}
                     className="btn btn-ghost"
                     onClick={() => setUploadModalOpen(false)}
                   >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Proposal Modal */}
+      {editModalOpen && editingProp && (
+        <div style={{
+          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+          background: 'rgba(0,0,0,0.65)', zIndex: 10000,
+          display: 'flex', justifyContent: 'center', alignItems: 'center',
+          padding: 20
+        }}>
+          <div className="card" style={{
+            width: '100%', maxWidth: 680, maxHeight: '90vh',
+            display: 'flex', flexDirection: 'column',
+            boxShadow: '0 20px 40px rgba(0,0,0,0.4)',
+            overflow: 'hidden', padding: 0
+          }}>
+            <div style={{
+              padding: '16px 20px', borderBottom: '1px solid var(--border-default)',
+              display: 'flex', justifyContent: 'space-between', alignItems: 'center'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Edit3 size={18} color="#6366f1" />
+                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>Edit Proposal Details</h3>
+              </div>
+              <button className="btn btn-ghost btn-xs" onClick={() => setEditModalOpen(false)}>✕</button>
+            </div>
+
+            <div style={{ padding: 20, overflowY: 'auto' }}>
+              {editError && (
+                <div style={{
+                  padding: '10px 14px', background: 'rgba(239, 68, 68, 0.1)',
+                  border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: 6,
+                  color: '#ef4444', fontSize: 12.5, marginBottom: 14
+                }}>
+                  {editError}
+                </div>
+              )}
+
+              <form onSubmit={handleEditProposalSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.8fr', gap: 12 }}>
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                      Project / Proposal Title *
+                    </label>
+                    <input
+                      type="text"
+                      className="input"
+                      required
+                      value={editFormData.title}
+                      onChange={e => setEditFormData({ ...editFormData, title: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                      Platform
+                    </label>
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="e.g. GeM, CPPP, Upwork, Direct"
+                      value={editFormData.platform}
+                      onChange={e => setEditFormData({ ...editFormData, platform: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                      Client Organization *
+                    </label>
+                    <input
+                      type="text"
+                      className="input"
+                      required
+                      value={editFormData.clientCompany}
+                      onChange={e => setEditFormData({ ...editFormData, clientCompany: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                      Tender ID / RFP Ref No.
+                    </label>
+                    <input
+                      type="text"
+                      className="input"
+                      value={editFormData.tenderId}
+                      onChange={e => setEditFormData({ ...editFormData, tenderId: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                      Status
+                    </label>
+                    <select
+                      className="input"
+                      value={editFormData.status}
+                      onChange={e => setEditFormData({ ...editFormData, status: e.target.value })}
+                    >
+                      <option value="ACTIVE">ACTIVE</option>
+                      <option value="DRAFT">DRAFT</option>
+                      <option value="SENT">SENT</option>
+                      <option value="UNDER_REVIEW">UNDER REVIEW</option>
+                      <option value="NEGOTIATION">NEGOTIATION</option>
+                      <option value="ACCEPTED">ACCEPTED</option>
+                      <option value="REJECTED">REJECTED</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                      Industry
+                    </label>
+                    <input
+                      type="text"
+                      className="input"
+                      value={editFormData.industry}
+                      onChange={e => setEditFormData({ ...editFormData, industry: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                      Contact Name
+                    </label>
+                    <input
+                      type="text"
+                      className="input"
+                      value={editFormData.contactName}
+                      onChange={e => setEditFormData({ ...editFormData, contactName: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                      Contact Email
+                    </label>
+                    <input
+                      type="email"
+                      className="input"
+                      value={editFormData.contactEmail}
+                      onChange={e => setEditFormData({ ...editFormData, contactEmail: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                      Contract Budget ($ USD)
+                    </label>
+                    <input
+                      type="number"
+                      className="input"
+                      value={editFormData.budget}
+                      onChange={e => setEditFormData({ ...editFormData, budget: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                      Duration / Timeline
+                    </label>
+                    <input
+                      type="text"
+                      className="input"
+                      value={editFormData.duration}
+                      onChange={e => setEditFormData({ ...editFormData, duration: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                      Submission Start Date
+                    </label>
+                    <input
+                      type="text"
+                      className="input"
+                      value={editFormData.startDate}
+                      onChange={e => setEditFormData({ ...editFormData, startDate: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                      Submission Deadline
+                    </label>
+                    <input
+                      type="text"
+                      className="input"
+                      value={editFormData.endDate}
+                      onChange={e => setEditFormData({ ...editFormData, endDate: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                      Demonstration Date
+                    </label>
+                    <input
+                      type="text"
+                      className="input"
+                      value={editFormData.demonstrationDate}
+                      onChange={e => setEditFormData({ ...editFormData, demonstrationDate: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                      Uploaded By
+                    </label>
+                    <input
+                      type="text"
+                      className="input"
+                      value={editFormData.uploadedBy}
+                      onChange={e => setEditFormData({ ...editFormData, uploadedBy: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                    Next Action
+                  </label>
+                  <input
+                    type="text"
+                    className="input"
+                    value={editFormData.nextAction}
+                    onChange={e => setEditFormData({ ...editFormData, nextAction: e.target.value })}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                    Requirements / Scope
+                  </label>
+                  <textarea
+                    className="input"
+                    rows={3}
+                    value={editFormData.requirements}
+                    onChange={e => setEditFormData({ ...editFormData, requirements: e.target.value })}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
+                  <button type="submit" className="btn btn-primary" disabled={editSaving} style={{ flex: 1 }}>
+                    {editSaving ? 'Saving...' : 'Save Changes'}
+                  </button>
+                  <button type="button" className="btn btn-ghost" onClick={() => setEditModalOpen(false)}>
                     Cancel
                   </button>
                 </div>

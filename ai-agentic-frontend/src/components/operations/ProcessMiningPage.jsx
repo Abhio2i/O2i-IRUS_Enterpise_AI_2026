@@ -9,11 +9,11 @@ export const ProcessMiningPage = () => {
     <div>
       <div className="page-header">
         <div className="page-title-block">
-          <div className="page-tag">Operations · Process Mining [OPS-3 / OPS-4]</div>
+          <div className="page-tag">Operations · Process Mining</div>
           <h2>Process Intelligence & Capacity Forecasting</h2>
           <p>
-            Continuous analysis of Kafka workflow event logs to detect bottlenecks, measure cycle times, identify rework loops, 
-            and predict capacity requirements using machine learning demand forecasting.
+            Continuous analysis of workflow event logs to detect bottlenecks, measure cycle times, identify rework loops,
+            and forecast operational capacity requirements.
           </p>
         </div>
       </div>
@@ -56,7 +56,7 @@ export const ProcessMiningPage = () => {
       <div className="card">
         <div className="card-header">
           <div className="card-title">Detected Bottlenecks & Rework Loops</div>
-          <span className="badge">Source: Kafka Event Logs + BPMN Traces</span>
+          <span className="badge">Source: Workflow Event Logs</span>
         </div>
         <div className="table-wrap">
           <table className="data-table">

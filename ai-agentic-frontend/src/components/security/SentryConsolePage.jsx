@@ -29,9 +29,41 @@ import {
   Eye,
   Film,
   Download,
+  Trash2,
+  Camera,
+  Upload,
 } from 'lucide-react';
 
 const SENTRY_BASE = 'http://86.48.20.60:9090';
+
+const LiveCameraImage = ({ camId, camName, isLiveStreaming, style, staggerMs = 0 }) => {
+  const [ts, setTs] = useState(() => Date.now());
+  const timerRef = React.useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const scheduleNext = (delayMs) => {
+    if (!isLiveStreaming) return;
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      setTs(Date.now());
+    }, delayMs);
+  };
+
+  return (
+    <img
+      src={`${SENTRY_BASE}/live_frame/${camId}.jpg?t=${ts}`}
+      alt={camName}
+      style={style}
+      onLoad={() => scheduleNext(500 + staggerMs)}
+      onError={() => scheduleNext(1500 + staggerMs)}
+    />
+  );
+};
 
 export const SentryConsolePage = () => {
   const [activeTab, setActiveTab] = useState('incidents'); // default to incidents or cameras
@@ -81,6 +113,24 @@ export const SentryConsolePage = () => {
   const [rawAuthError, setRawAuthError] = useState(false);
   const [togglingCamId, setTogglingCamId] = useState(null);
   const [rawViewMode, setRawViewMode] = useState('full24h'); // 'full24h' | 'all'
+  const [rawPage, setRawPage] = useState(1);
+  const [rawPerPage, setRawPerPage] = useState(12);
+
+  // Search by Photo + 24h Seen/Missing Timeline State
+  const [photoSearchOpen, setPhotoSearchOpen] = useState(false);
+  const [photoFile, setPhotoFile] = useState(null);
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState('');
+  const [photoMode, setPhotoMode] = useState('auto');
+  const [photoCamera, setPhotoCamera] = useState('');
+  const [photoFromDate, setPhotoFromDate] = useState('');
+  const [photoToDate, setPhotoToDate] = useState('');
+  const [photoLoading, setPhotoLoading] = useState(false);
+  const [photoError, setPhotoError] = useState('');
+  const [photoResult, setPhotoResult] = useState(null);
+
+  useEffect(() => {
+    setRawPage(1);
+  }, [rawCameraFilter, rawDateFilter, rawViewMode, rawPerPage]);
 
   const fetchRawRecordings = async (cam = rawCameraFilter, dt = rawDateFilter) => {
     setRawLoading(true);
@@ -160,6 +210,86 @@ export const SentryConsolePage = () => {
     }
   };
 
+  const handleDeleteRawRecording = async (camName, filename) => {
+    if (!window.confirm(`Delete "${filename}" from ${camName}?`)) return;
+    try {
+      const res = await fetch(
+        `${SENTRY_BASE}/api/recordings/${encodeURIComponent(camName)}/${encodeURIComponent(filename)}`,
+        { method: 'DELETE' }
+      );
+      if (res.status === 401 || res.status === 403) {
+        setRawAuthError(true);
+        return;
+      }
+      if (res.ok) {
+        setRawRecordings((prev) =>
+          prev.filter((r) => !((r.camera || r.camera_name) === camName && (r.filename || r.name) === filename))
+        );
+      } else {
+        alert(`Failed to delete recording (HTTP ${res.status})`);
+      }
+    } catch (err) {
+      alert(`Delete failed: ${err.message}`);
+    }
+  };
+
+  const handlePhotoFileChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+    setPhotoFile(file);
+    setPhotoPreviewUrl(URL.createObjectURL(file));
+    setPhotoError('');
+  };
+
+  const handlePhotoSearchSubmit = async (e) => {
+    e.preventDefault();
+    if (!photoFile) {
+      setPhotoError('Please upload a person face or object photo first.');
+      return;
+    }
+    setPhotoLoading(true);
+    setPhotoError('');
+    try {
+      const form = new FormData();
+      form.append('image', photoFile);
+      form.append('mode', photoMode);
+      if (photoCamera) form.append('camera', photoCamera);
+      if (photoFromDate) form.append('from_date', photoFromDate);
+      if (photoToDate) form.append('to_date', photoToDate);
+
+      const res = await fetch(`${SENTRY_BASE}/api/search/by_image`, {
+        method: 'POST',
+        body: form,
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || `Search failed (HTTP ${res.status})`);
+      }
+      setPhotoResult(data);
+    } catch (err) {
+      setPhotoError(err.message || 'Photo search failed');
+    } finally {
+      setPhotoLoading(false);
+    }
+  };
+
+  const clearPhotoSearch = () => {
+    if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+    setPhotoFile(null);
+    setPhotoPreviewUrl('');
+    setPhotoResult(null);
+    setPhotoError('');
+  };
+
+  const build24hJumpUrl = (camera, recordingFile, offsetSec) => {
+    const cleanPath = String(recordingFile || '').replace(/^\/+/, '');
+    const base = cleanPath.includes('/')
+      ? `${SENTRY_BASE}/recordings/${cleanPath.split('/').map(encodeURIComponent).join('/')}`
+      : `${SENTRY_BASE}/recordings/${encodeURIComponent(camera)}/${encodeURIComponent(cleanPath)}`;
+    return `${base}#t=${Math.max(0, Number(offsetSec) || 0)}`;
+  };
+
   useEffect(() => {
     if (activeTab === 'raw24') {
       fetchRawRecordings(rawCameraFilter, rawDateFilter);
@@ -217,35 +347,34 @@ export const SentryConsolePage = () => {
   };
 
   useEffect(() => {
-    fetchData(incidentPage, incidentsPerPage);
+    const delay = searchQuery.trim() ? 300 : 0;
+    const timer = setTimeout(() => {
+      fetchData(incidentPage, incidentsPerPage);
+    }, delay);
     const interval = setInterval(() => fetchData(incidentPage, incidentsPerPage), 8000);
-    return () => clearInterval(interval);
+    return () => {
+      clearTimeout(timer);
+      clearInterval(interval);
+    };
   }, [incidentPage, incidentsPerPage, incidentFilter, cameraFilter, searchQuery]);
 
-  // Poll live camera frames every 1.5s
+  // Poll live camera frames every 600ms (avoids Chrome's 6-connection HTTP/1.1 MJPEG limit so 7+ cameras run together)
   useEffect(() => {
     if (!isLiveStreaming) return;
     const frameInterval = setInterval(() => {
       setFrameTimestamp(Date.now());
-    }, 1500);
+    }, 600);
     return () => clearInterval(frameInterval);
   }, [isLiveStreaming]);
 
-  // Filtered Incidents
+  // Filtered Incidents (searchQuery `q` is already matched server-side across camera, reason, tags, targets & summaries)
   const filteredIncidents = useMemo(() => {
     return incidents.filter((inc) => {
       if (incidentFilter !== 'all' && inc.reason !== incidentFilter) return false;
       if (cameraFilter !== 'all' && inc.camera_name !== cameraFilter) return false;
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const cam = (inc.camera_name || '').toLowerCase();
-        const rsn = (inc.reason || '').toLowerCase();
-        const targets = JSON.stringify(inc.detected_targets || []).toLowerCase();
-        if (!cam.includes(q) && !rsn.includes(q) && !targets.includes(q)) return false;
-      }
       return true;
     });
-  }, [incidents, incidentFilter, cameraFilter, searchQuery]);
+  }, [incidents, incidentFilter, cameraFilter]);
 
   // Reason Badge Helper
   const getReasonConfig = (reason) => {
@@ -351,7 +480,7 @@ export const SentryConsolePage = () => {
                     boxShadow: '0 0 8px #22c55e',
                   }}
                 />
-                SYSTEM ACTIVE · 86.48.20.60:9090
+                SYSTEM ACTIVE
               </span>
             </div>
             <p
@@ -361,7 +490,7 @@ export const SentryConsolePage = () => {
                 color: 'var(--text-muted)',
               }}
             >
-              Real-time video clips, live streaming cameras, and AI target intrusion tracking inside React.
+              Real-time incident clips, live camera streams, and AI intrusion detection.
             </p>
           </div>
         </div>
@@ -673,25 +802,33 @@ export const SentryConsolePage = () => {
               </select>
             </div>
 
-            {/* Search Input */}
+            {/* Search Incident Clips Input */}
             <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 gap: 8,
                 background: 'var(--bg-elevated)',
-                border: '1px solid var(--border-default)',
+                border: searchQuery.trim() ? '1px solid #ef4444' : '1px solid var(--border-default)',
                 borderRadius: 8,
                 padding: '6px 12px',
-                width: 260,
+                minWidth: 260,
+                flex: '1 1 280px',
+                maxWidth: 420,
               }}
             >
-              <Search size={14} color="var(--text-muted)" />
+              <Search size={14} color={searchQuery.trim() ? '#ef4444' : 'var(--text-muted)'} />
               <input
                 type="text"
-                placeholder="Search target, camera..."
+                placeholder="Search incident clips (person, car, color, tag, camera...)"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    fetchData(1, incidentsPerPage);
+                  }
+                }}
                 style={{
                   background: 'transparent',
                   border: 'none',
@@ -701,8 +838,347 @@ export const SentryConsolePage = () => {
                   width: '100%',
                 }}
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  title="Clear search"
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'var(--text-muted)',
+                    cursor: 'pointer',
+                    padding: 0,
+                    fontSize: 13,
+                    lineHeight: 1,
+                  }}
+                >
+                  ✕
+                </button>
+              )}
             </div>
+
+            {/* Search by Photo Button */}
+            <button
+              type="button"
+              onClick={() => setPhotoSearchOpen((prev) => !prev)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '7px 13px',
+                borderRadius: 8,
+                border: photoSearchOpen || photoResult ? '1px solid #06b6d4' : '1px solid var(--border-default)',
+                background: photoSearchOpen || photoResult ? 'rgba(6, 182, 212, 0.15)' : 'var(--bg-elevated)',
+                color: photoSearchOpen || photoResult ? '#06b6d4' : 'var(--text-primary)',
+                fontSize: 12.5,
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              <Camera size={14} /> Search by Photo
+            </button>
           </div>
+
+          {/* Search by Photo & 24h Seen/Missing Timeline Panel */}
+          {(photoSearchOpen || photoResult) && (
+            <div
+              style={{
+                background: 'var(--bg-elevated)',
+                border: '1px solid rgba(6, 182, 212, 0.4)',
+                borderRadius: 12,
+                padding: 16,
+                marginBottom: 18,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Camera size={16} color="#06b6d4" />
+                  <span style={{ fontWeight: 700, fontSize: 14, color: 'var(--text-primary)' }}>
+                    Search by Photo &amp; 24h Seen / Missing Timeline
+                  </span>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    Upload a person face or object photo to find matching clips &amp; 24h timestamps
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPhotoSearchOpen(false)}
+                  style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 14, fontWeight: 700 }}
+                >
+                  ✕
+                </button>
+              </div>
+
+              <form onSubmit={handlePhotoSearchSubmit} style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '7px 12px',
+                    borderRadius: 8,
+                    border: '1px dashed rgba(6, 182, 212, 0.6)',
+                    background: 'rgba(6, 182, 212, 0.08)',
+                    color: '#06b6d4',
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Upload size={14} />
+                  <span>{photoFile ? photoFile.name : 'Choose Photo (Face / Object)'}</span>
+                  <input type="file" accept="image/*" onChange={handlePhotoFileChange} style={{ display: 'none' }} />
+                </label>
+
+                {photoPreviewUrl && (
+                  <img
+                    src={photoPreviewUrl}
+                    alt="Query preview"
+                    style={{ width: 40, height: 40, borderRadius: 6, objectFit: 'cover', border: '1px solid var(--border-default)' }}
+                  />
+                )}
+
+                <select
+                  value={photoMode}
+                  onChange={(e) => setPhotoMode(e.target.value)}
+                  style={{
+                    background: 'var(--bg-surface)', color: 'var(--text-primary)',
+                    border: '1px solid var(--border-default)', borderRadius: 8, padding: '7px 10px', fontSize: 12,
+                  }}
+                >
+                  <option value="auto">Auto (Face + Visual)</option>
+                  <option value="person">Person Face</option>
+                  <option value="object">Object / Vehicle</option>
+                </select>
+
+                <select
+                  value={photoCamera}
+                  onChange={(e) => setPhotoCamera(e.target.value)}
+                  style={{
+                    background: 'var(--bg-surface)', color: 'var(--text-primary)',
+                    border: '1px solid var(--border-default)', borderRadius: 8, padding: '7px 10px', fontSize: 12,
+                  }}
+                >
+                  <option value="">All Cameras</option>
+                  {stats.cameras.map((c) => (
+                    <option key={c.name} value={c.name}>{c.name}</option>
+                  ))}
+                </select>
+
+                <input
+                  type="date"
+                  value={photoFromDate}
+                  onChange={(e) => setPhotoFromDate(e.target.value)}
+                  title="From Date"
+                  style={{
+                    background: 'var(--bg-surface)', color: 'var(--text-primary)',
+                    border: '1px solid var(--border-default)', borderRadius: 8, padding: '6px 10px', fontSize: 12,
+                  }}
+                />
+                <input
+                  type="date"
+                  value={photoToDate}
+                  onChange={(e) => setPhotoToDate(e.target.value)}
+                  title="To Date"
+                  style={{
+                    background: 'var(--bg-surface)', color: 'var(--text-primary)',
+                    border: '1px solid var(--border-default)', borderRadius: 8, padding: '6px 10px', fontSize: 12,
+                  }}
+                />
+
+                <button
+                  type="submit"
+                  disabled={photoLoading || !photoFile}
+                  style={{
+                    padding: '7px 16px', borderRadius: 8, border: 'none',
+                    background: '#06b6d4', color: '#fff', fontSize: 12.5, fontWeight: 700,
+                    cursor: photoLoading || !photoFile ? 'not-allowed' : 'pointer',
+                    opacity: photoLoading || !photoFile ? 0.6 : 1,
+                  }}
+                >
+                  {photoLoading ? 'Searching...' : 'Find Matches'}
+                </button>
+
+                {(photoFile || photoResult) && (
+                  <button
+                    type="button"
+                    onClick={clearPhotoSearch}
+                    style={{
+                      padding: '7px 12px', borderRadius: 8,
+                      border: '1px solid var(--border-default)', background: 'var(--bg-surface)',
+                      color: 'var(--text-muted)', fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                    }}
+                  >
+                    Clear
+                  </button>
+                )}
+              </form>
+
+              {photoError && (
+                <div style={{ marginTop: 10, padding: '8px 12px', borderRadius: 6, background: 'rgba(239, 68, 68, 0.12)', color: '#ef4444', fontSize: 12 }}>
+                  {photoError}
+                </div>
+              )}
+
+              {photoResult && (
+                <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, fontSize: 12, color: 'var(--text-secondary)' }}>
+                    <span style={{ padding: '4px 10px', borderRadius: 6, background: 'rgba(6, 182, 212, 0.12)', color: '#06b6d4', fontWeight: 700 }}>
+                      Matcher: {photoResult.matcher}
+                    </span>
+                    <span style={{ padding: '4px 10px', borderRadius: 6, background: 'var(--bg-surface)', border: '1px solid var(--border-default)', fontWeight: 600 }}>
+                      Detections Matched: {photoResult.total_matches ?? 0}
+                    </span>
+                    <span style={{ padding: '4px 10px', borderRadius: 6, background: 'rgba(34, 197, 94, 0.12)', color: '#22c55e', fontWeight: 700 }}>
+                      Seen Intervals: {(photoResult.seen_intervals || []).length}
+                    </span>
+                    <span style={{ padding: '4px 10px', borderRadius: 6, background: 'rgba(245, 158, 11, 0.12)', color: '#f59e0b', fontWeight: 700 }}>
+                      Missing Gaps: {(photoResult.missing_events || []).length}
+                    </span>
+                    <span style={{ padding: '4px 10px', borderRadius: 6, background: 'rgba(239, 68, 68, 0.12)', color: '#ef4444', fontWeight: 700 }}>
+                      Incident Clips: {(photoResult.matched_incidents || []).length}
+                    </span>
+                  </div>
+
+                  {/* Seen & Missing 24h Timeline */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 12 }}>
+                    <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-default)', borderRadius: 10, padding: 12 }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: '#22c55e', marginBottom: 8 }}>
+                        Seen in 24h Timeline ({(photoResult.seen_intervals || []).length})
+                      </div>
+                      {(photoResult.seen_intervals || []).length === 0 ? (
+                        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>No 24h timeline matches found.</div>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 240, overflowY: 'auto' }}>
+                          {(photoResult.seen_intervals || []).map((iv, idx) => (
+                            <div
+                              key={idx}
+                              style={{
+                                display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8,
+                                padding: '8px 10px', borderRadius: 8, background: 'var(--bg-elevated)',
+                                border: '1px solid var(--border-subtle)', fontSize: 11.5,
+                              }}
+                            >
+                              <div>
+                                <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+                                  {iv.camera} · <span style={{ color: '#22c55e' }}>{iv.similarity_pct}% match</span>
+                                </div>
+                                <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>
+                                  Seen: {iv.start_ts} → {iv.end_ts} ({iv.duration_s}s)
+                                </div>
+                              </div>
+                              {iv.recording_file && (
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveVideoModal({
+                                    camera_name: iv.camera,
+                                    reason: `24h Match (${iv.similarity_pct}%)`,
+                                    video_url: build24hJumpUrl(iv.camera, iv.recording_file, iv.offset_sec),
+                                    timestamp: iv.start_ts,
+                                  })}
+                                  style={{
+                                    display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0,
+                                    padding: '5px 9px', borderRadius: 6, border: 'none',
+                                    background: 'rgba(6, 182, 212, 0.18)', color: '#06b6d4',
+                                    fontSize: 11, fontWeight: 700, cursor: 'pointer',
+                                  }}
+                                >
+                                  <Play size={11} /> Play 24h ({iv.offset_sec}s)
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-default)', borderRadius: 10, padding: 12 }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: '#f59e0b', marginBottom: 8 }}>
+                        Missing / Left Camera Gaps ({(photoResult.missing_events || []).length})
+                      </div>
+                      {(photoResult.missing_events || []).length === 0 ? (
+                        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>No missing gaps recorded.</div>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 240, overflowY: 'auto' }}>
+                          {(photoResult.missing_events || []).map((mv, idx) => (
+                            <div
+                              key={idx}
+                              style={{
+                                padding: '8px 10px', borderRadius: 8, background: 'var(--bg-elevated)',
+                                border: '1px solid var(--border-subtle)', fontSize: 11.5,
+                              }}
+                            >
+                              <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+                                {mv.camera} · Gap: <span style={{ color: '#f59e0b' }}>{mv.gap_s}s</span>
+                              </div>
+                              <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>
+                                Missing from: {mv.missing_from} → {mv.reappeared_at ? `Reappeared: ${mv.reappeared_at}` : 'Still absent'}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Matched Incident Clips */}
+                  {(photoResult.matched_incidents || []).length > 0 && (
+                    <div>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: '#ef4444', marginBottom: 8 }}>
+                        Matched Incident Clips ({photoResult.matched_incidents.length})
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
+                        {photoResult.matched_incidents.map((inc, idx) => {
+                          const clipUrl = getClipUrl(inc.clip_path);
+                          return (
+                            <div
+                              key={inc.id || idx}
+                              style={{
+                                background: 'var(--bg-surface)', border: '1px solid rgba(239, 68, 68, 0.35)',
+                                borderRadius: 10, overflow: 'hidden', display: 'flex', flexDirection: 'column',
+                              }}
+                            >
+                              <div style={{ position: 'relative', aspectRatio: '16/9', background: '#000' }}>
+                                {clipUrl && (
+                                  <video src={clipUrl} controls preload="metadata" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                )}
+                                <span
+                                  style={{
+                                    position: 'absolute', top: 8, left: 8, padding: '3px 8px', borderRadius: 6,
+                                    background: 'rgba(6, 182, 212, 0.92)', color: '#fff', fontSize: 11, fontWeight: 700,
+                                  }}
+                                >
+                                  {inc.similarity_pct}% match
+                                </span>
+                              </div>
+                              <div style={{ padding: 10, fontSize: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                                <div>
+                                  <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{inc.camera_name}</div>
+                                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{formatTimestamp(inc.timestamp)}</div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveVideoModal(inc)}
+                                  style={{
+                                    padding: '5px 9px', borderRadius: 6, border: 'none',
+                                    background: 'rgba(239, 68, 68, 0.15)', color: '#ef4444',
+                                    fontSize: 11, fontWeight: 700, cursor: 'pointer',
+                                  }}
+                                >
+                                  Theater
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Incidents Grid with Embedded Video Players */}
           {isLoadingIncidents ? (
@@ -886,6 +1362,31 @@ export const SentryConsolePage = () => {
                             <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Target: Motion Recorded</span>
                           )}
                         </div>
+
+                        {inc.tags && String(inc.tags).trim() && (
+                          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 10 }}>
+                            {String(inc.tags)
+                              .split(',')
+                              .map((t) => t.trim())
+                              .filter(Boolean)
+                              .slice(0, 6)
+                              .map((tag, ti) => (
+                                <span
+                                  key={ti}
+                                  style={{
+                                    fontSize: 10.5,
+                                    padding: '2px 7px',
+                                    borderRadius: 4,
+                                    background: 'rgba(99, 102, 241, 0.1)',
+                                    border: '1px solid rgba(99, 102, 241, 0.25)',
+                                    color: '#818cf8',
+                                  }}
+                                >
+                                  #{tag}
+                                </span>
+                              ))}
+                          </div>
+                        )}
                       </div>
 
                       {/* Card Footer Actions */}
@@ -1096,20 +1597,18 @@ export const SentryConsolePage = () => {
               gap: 16,
             }}
           >
-            {stats.cameras.map((cam) => {
-              const frameUrl = `${SENTRY_BASE}/live_frame/${cam.id}.jpg?t=${frameTimestamp}`;
-
+            {stats.cameras.map((cam, idx) => {
               return (
                 <div
                   key={cam.id}
-                  onClick={() => cam.online && setSelectedCamera(cam)}
+                  onClick={() => setSelectedCamera(cam)}
                   style={{
                     background: 'var(--bg-elevated)',
                     border: '1px solid var(--border-default)',
                     borderRadius: 12,
                     overflow: 'hidden',
                     boxShadow: 'var(--shadow-card)',
-                    cursor: cam.online ? 'pointer' : 'default',
+                    cursor: 'pointer',
                     transition: 'transform 0.18s ease, border-color 0.18s ease',
                   }}
                   onMouseEnter={(e) => {
@@ -1172,17 +1671,16 @@ export const SentryConsolePage = () => {
                     }}
                   >
                     {cam.online ? (
-                      <img
-                        src={frameUrl}
-                        alt={cam.name}
+                      <LiveCameraImage
+                        camId={cam.id}
+                        camName={cam.name}
+                        isLiveStreaming={isLiveStreaming}
+                        staggerMs={(idx % 7) * 80}
                         style={{
                           width: '100%',
                           height: '100%',
                           objectFit: 'cover',
                           display: 'block',
-                        }}
-                        onError={(e) => {
-                          e.currentTarget.style.display = 'none';
                         }}
                       />
                     ) : (
@@ -1321,10 +1819,10 @@ export const SentryConsolePage = () => {
               }}
             >
               <div style={{ fontWeight: 700, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <AlertTriangle size={15} /> Sentry Recordings API Returned 401 (Login Required)
+                <AlertTriangle size={15} /> Recordings Service Unavailable
               </div>
               <div>
-                On your VPS, <code>/api/recordings</code> and <code>/api/recording_settings</code> in <code>~/sentry/dashboard/app.py</code> still require Sentry login. Remove <code>@login_required</code> from those routes and run <code>sudo systemctl restart sentry</code> so the Agentic AI dashboard can stream 24h raw videos directly.
+                Unable to load 24-hour recordings right now. Please verify your surveillance server permissions or contact your administrator.
               </div>
             </div>
           )}
@@ -1488,7 +1986,17 @@ export const SentryConsolePage = () => {
               );
             }
 
+            const totalRaw = visibleRecordings.length;
+            const effectiveRawPerPage = rawPerPage === 'ALL' ? (totalRaw || 1) : rawPerPage;
+            const totalRawPages = Math.max(1, Math.ceil(totalRaw / effectiveRawPerPage));
+            const safeRawPage = Math.min(rawPage, totalRawPages);
+            const rawStartIdx = (safeRawPage - 1) * effectiveRawPerPage;
+            const pagedRecordings = rawPerPage === 'ALL'
+              ? visibleRecordings
+              : visibleRecordings.slice(rawStartIdx, rawStartIdx + effectiveRawPerPage);
+
             return (
+              <>
               <div
                 style={{
                   display: 'grid',
@@ -1496,7 +2004,7 @@ export const SentryConsolePage = () => {
                   gap: 16,
                 }}
               >
-                {visibleRecordings.map((rec, idx) => {
+                {pagedRecordings.map((rec, idx) => {
                   const camName = rec.camera || rec.camera_name || 'Camera';
                   const filename = rec.filename || rec.name || '';
                   const videoUrl = `${SENTRY_BASE}/recordings/${encodeURIComponent(camName)}/${encodeURIComponent(filename)}`;
@@ -1592,12 +2100,138 @@ export const SentryConsolePage = () => {
                           >
                             <Download size={13} /> Download
                           </a>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteRawRecording(camName, filename)}
+                            title="Delete Recording"
+                            style={{
+                              display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5,
+                              padding: '7px 10px', borderRadius: 6,
+                              border: '1px solid rgba(239, 68, 68, 0.35)',
+                              background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444',
+                              fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                            }}
+                          >
+                            <Trash2 size={13} /> Delete
+                          </button>
                         </div>
                       </div>
                     </div>
                   );
                 })}
               </div>
+
+              {/* Raw 24h Pagination Bar */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 12,
+                  marginTop: 18,
+                  padding: '12px 16px',
+                  background: 'var(--bg-elevated)',
+                  border: '1px solid var(--border-default)',
+                  borderRadius: 10,
+                }}
+              >
+                <div style={{ fontSize: 12.5, color: 'var(--text-muted)', fontWeight: 600 }}>
+                  Showing{' '}
+                  <strong style={{ color: 'var(--text-primary)' }}>
+                    {totalRaw === 0 ? 0 : rawStartIdx + 1}–{rawPerPage === 'ALL' ? totalRaw : Math.min(totalRaw, rawStartIdx + effectiveRawPerPage)}
+                  </strong>{' '}
+                  of <strong style={{ color: 'var(--text-primary)' }}>{totalRaw}</strong> videos
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    disabled={safeRawPage <= 1 || rawPerPage === 'ALL'}
+                    onClick={() => setRawPage((p) => Math.max(1, p - 1))}
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: 6,
+                      border: '1px solid var(--border-default)',
+                      background: 'var(--bg-surface)',
+                      color: safeRawPage <= 1 || rawPerPage === 'ALL' ? 'var(--text-muted)' : 'var(--text-primary)',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: safeRawPage <= 1 || rawPerPage === 'ALL' ? 'not-allowed' : 'pointer',
+                      opacity: safeRawPage <= 1 || rawPerPage === 'ALL' ? 0.5 : 1,
+                    }}
+                  >
+                    Prev
+                  </button>
+
+                  {rawPerPage !== 'ALL' && Array.from({ length: totalRawPages }, (_, i) => i + 1)
+                    .filter((pn) => pn === 1 || pn === totalRawPages || Math.abs(pn - safeRawPage) <= 2)
+                    .map((pageNum, i, arr) => (
+                      <React.Fragment key={pageNum}>
+                        {i > 0 && arr[i - 1] !== pageNum - 1 && (
+                          <span style={{ color: 'var(--text-muted)', fontSize: 12, padding: '0 4px' }}>…</span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setRawPage(pageNum)}
+                          style={{
+                            minWidth: 32,
+                            padding: '6px 10px',
+                            borderRadius: 6,
+                            border: pageNum === safeRawPage ? '1px solid #06b6d4' : '1px solid var(--border-default)',
+                            background: pageNum === safeRawPage ? '#06b6d4' : 'var(--bg-surface)',
+                            color: pageNum === safeRawPage ? '#fff' : 'var(--text-primary)',
+                            fontSize: 12,
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {pageNum}
+                        </button>
+                      </React.Fragment>
+                    ))}
+
+                  <button
+                    type="button"
+                    disabled={safeRawPage >= totalRawPages || rawPerPage === 'ALL'}
+                    onClick={() => setRawPage((p) => Math.min(totalRawPages, p + 1))}
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: 6,
+                      border: '1px solid var(--border-default)',
+                      background: 'var(--bg-surface)',
+                      color: safeRawPage >= totalRawPages || rawPerPage === 'ALL' ? 'var(--text-muted)' : 'var(--text-primary)',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: safeRawPage >= totalRawPages || rawPerPage === 'ALL' ? 'not-allowed' : 'pointer',
+                      opacity: safeRawPage >= totalRawPages || rawPerPage === 'ALL' ? 0.5 : 1,
+                    }}
+                  >
+                    Next
+                  </button>
+
+                  <select
+                    value={rawPerPage}
+                    onChange={(e) => setRawPerPage(e.target.value === 'ALL' ? 'ALL' : Number(e.target.value))}
+                    style={{
+                      marginLeft: 6,
+                      padding: '6px 10px',
+                      borderRadius: 6,
+                      border: '1px solid var(--border-default)',
+                      background: 'var(--bg-surface)',
+                      color: 'var(--text-primary)',
+                      fontSize: 12,
+                      fontWeight: 600,
+                    }}
+                  >
+                    <option value={12}>12 / page</option>
+                    <option value={24}>24 / page</option>
+                    <option value={48}>48 / page</option>
+                    <option value="ALL">Show All ({totalRaw})</option>
+                  </select>
+                </div>
+              </div>
+              </>
             );
           })()}
         </div>
@@ -1739,7 +2373,7 @@ export const SentryConsolePage = () => {
             {/* Video Player */}
             <div style={{ background: '#000', width: '100%', aspectRatio: '16 / 9' }}>
               <video
-                src={getClipUrl(activeVideoModal.clip_path)}
+                src={activeVideoModal.video_url || getClipUrl(activeVideoModal.clip_path)}
                 controls
                 autoPlay
                 style={{ width: '100%', height: '100%', objectFit: 'contain' }}
@@ -1809,7 +2443,7 @@ export const SentryConsolePage = () => {
 
             <div style={{ background: '#000', width: '100%', aspectRatio: '16 / 9' }}>
               <img
-                src={`${SENTRY_BASE}/live_frame/${selectedCamera.id}.jpg?t=${frameTimestamp}`}
+                src={isLiveStreaming ? `${SENTRY_BASE}/mjpeg/${selectedCamera.id}` : `${SENTRY_BASE}/live_frame/${selectedCamera.id}.jpg?t=${frameTimestamp}`}
                 alt={selectedCamera.name}
                 style={{ width: '100%', height: '100%', objectFit: 'contain' }}
               />

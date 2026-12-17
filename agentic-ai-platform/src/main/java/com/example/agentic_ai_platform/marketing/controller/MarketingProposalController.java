@@ -44,6 +44,7 @@ public class MarketingProposalController {
     private final DocumentRepository documents;
     private final DocumentContentRepository documentContents;
     private final Tika tika = new Tika();
+    private final com.example.agentic_ai_platform.marketing.service.TenantMailService tenantMailService;
     private final String from;
     private final String mailHost;
 
@@ -54,6 +55,7 @@ public class MarketingProposalController {
             JavaMailSender mail,
             DocumentRepository documents,
             DocumentContentRepository documentContents,
+            com.example.agentic_ai_platform.marketing.service.TenantMailService tenantMailService,
             @Value("${app.marketing.mail.from:verified-sender@example.com}") String from,
             @Value("${spring.mail.host:}") String mailHost) {
         this.proposals = proposals;
@@ -62,6 +64,7 @@ public class MarketingProposalController {
         this.mail = mail;
         this.documents = documents;
         this.documentContents = documentContents;
+        this.tenantMailService = tenantMailService;
         this.from = from;
         this.mailHost = mailHost;
     }
@@ -80,6 +83,13 @@ public class MarketingProposalController {
     ) {}
 
     public record ProposalEdit(
+            @Size(max=200) String clientCompany,
+            @Size(max=160) String contactName,
+            @Email @Size(max=320) String contactEmail,
+            @Size(max=160) String industry,
+            @Size(max=1000) String useCase,
+            @DecimalMin("0.01") BigDecimal budget,
+            @Size(max=160) String timeline,
             Map<String, Object> content,
             String status,
             @Min(0) @Max(100) Integer winProbability,
@@ -305,7 +315,7 @@ public class MarketingProposalController {
                         - Normalize dates to YYYY-MM-DD wherever possible; otherwise keep the exact date string from the document.
                         - If a specific date (like demonstrationDate or projectStartDate) is not explicitly mentioned in the document, leave it as "" instead of guessing.
                         - Always return valid JSON.
-                        """;
+ """;
 
                 try {
                     var structured = groq.generateStructuredJson(systemPrompt,
@@ -635,10 +645,26 @@ public class MarketingProposalController {
     public ProposalView update(@PathVariable UUID id, @Valid @RequestBody ProposalEdit edit, JwtAuthenticationToken auth) {
         var p = owned(id, tenant(auth));
         try {
-            String contentJson = edit.content() != null ? json.writeValueAsString(edit.content()) : p.getContentJson();
+            String contentJson = p.getContentJson();
+            if (edit.content() != null) {
+                Map<String, Object> merged = p.getContentJson() != null
+                        ? json.readValue(p.getContentJson(), json.getTypeFactory().constructMapType(Map.class, String.class, Object.class))
+                        : new LinkedHashMap<>();
+                merged.putAll(edit.content());
+                contentJson = json.writeValueAsString(merged);
+            }
+            p.updateCoreFields(
+                    edit.clientCompany(),
+                    edit.contactName(),
+                    edit.contactEmail(),
+                    edit.industry(),
+                    edit.useCase(),
+                    edit.budget(),
+                    edit.timeline()
+            );
             p.update(
                     contentJson,
-                    edit.status(),
+                    edit.status() != null && !edit.status().isBlank() ? edit.status().trim().toUpperCase() : null,
                     edit.winProbability() == null ? p.getWinProbability() : edit.winProbability(),
                     edit.nextAction(),
                     edit.followUpDate()
@@ -656,21 +682,28 @@ public class MarketingProposalController {
             @RequestParam(required=false) String replyTo,
             @RequestPart(value="attachment", required=false) MultipartFile attachment,
             JwtAuthenticationToken auth) {
-        var p = owned(id, tenant(auth));
-        if (mailHost == null || mailHost.isBlank()) {
+        UUID activeTenant = tenant(auth);
+        var p = owned(id, activeTenant);
+        var mailCtx = tenantMailService.resolveMailContext(activeTenant);
+        if (!mailCtx.smtpConfigured()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "SMTP is not configured; proposal was not sent");
         }
         if (attachment != null && attachment.getSize() > 10L * 1024 * 1024) {
             throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "Attachment exceeds 10 MiB");
         }
         try {
-            var message = mail.createMimeMessage();
+            var message = mailCtx.sender().createMimeMessage();
             var helper = new MimeMessageHelper(message, true, "UTF-8");
-            helper.setFrom(from);
+            if (mailCtx.fromName() != null && !mailCtx.fromName().isBlank()) {
+                helper.setFrom(mailCtx.fromEmail(), mailCtx.fromName());
+            } else {
+                helper.setFrom(mailCtx.fromEmail());
+            }
             helper.setTo(p.getContactEmail());
             helper.setSubject(subject == null || subject.isBlank() ? "Enterprise Business Proposal: " + p.getClientCompany() : subject.trim());
             helper.setText(contentHtml == null || contentHtml.isBlank() ? renderProposalHtml(p) : contentHtml, true);
-            if (replyTo != null && !replyTo.isBlank()) helper.setReplyTo(replyTo.trim());
+            String effectiveReplyTo = (replyTo != null && !replyTo.isBlank()) ? replyTo.trim() : mailCtx.replyToEmail();
+            if (effectiveReplyTo != null && !effectiveReplyTo.isBlank()) helper.setReplyTo(effectiveReplyTo);
             
             boolean attached = false;
             if (attachment != null && !attachment.isEmpty()) {
@@ -702,7 +735,7 @@ public class MarketingProposalController {
                 }
             }
 
-            mail.send(message);
+            mailCtx.sender().send(message);
         } catch (Exception e) {
             log.error("Proposal email dispatch failed for proposal {}", id, e);
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Email could not be sent; proposal remains unsent");

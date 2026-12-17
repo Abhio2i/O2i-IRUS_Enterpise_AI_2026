@@ -28,60 +28,159 @@ public class GroqContentGenerator {
 
     public record GeneratedContent(String subject, String contentHtml, String contentText) {}
 
-    /** Generate arbitrary JSON content (for example, proposal sections) without applying the email schema. */
+    /** Generate arbitrary JSON content without failing on strict provider json_object quirks or reasoning wrapping. */
     public JsonNode generateStructuredJson(String systemPrompt, String userPrompt) {
         if (apiKey == null || apiKey.isBlank()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Groq provider is not configured. Please set GROQ_API_KEY.");
         }
         try {
-            ObjectNode body = objectMapper.createObjectNode();
-            body.put("model", model);
-            body.put("temperature", 0.1);
-            body.putObject("response_format").put("type", "json_object");
-            ArrayNode messages = body.putArray("messages");
-            messages.addObject().put("role", "system").put("content", systemPrompt);
-            messages.addObject().put("role", "user").put("content", userPrompt);
-            HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/chat/completions"))
-                    .timeout(Duration.ofSeconds(60))
-                    .header("Authorization", "Bearer " + apiKey)
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body))).build();
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                String detail = response.body();
-                try { detail = objectMapper.readTree(detail).path("error").path("message").asText(detail); } catch (Exception ignored) {}
-                log.error("Groq structured generation failed ({}): {}", response.statusCode(), detail);
-                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Groq proposal generation failed (" + response.statusCode() + "): " + detail);
+            // Attempt 1: strict json_object mode
+            HttpResponse<String> response = callChatCompletions(systemPrompt, userPrompt, true);
+            JsonNode parsed = tryParseResponse(response);
+            if (parsed != null) {
+                return parsed;
             }
+
+            // Attempt 2: plain mode with explicit raw-JSON suffix (handles 400 json_validate_failed & truncated/prose responses)
+            log.warn("Groq strict json_object attempt failed (status={}); retrying in plain JSON extraction mode", response.statusCode());
+            String retrySystem = systemPrompt + "\nIMPORTANT: Output ONLY one valid raw JSON object starting with '{' and ending with '}'. No markdown fences, no commentary.";
+            HttpResponse<String> retryResponse = callChatCompletions(retrySystem, userPrompt, false);
+            if (retryResponse.statusCode() < 200 || retryResponse.statusCode() >= 300) {
+                String detail = retryResponse.body();
+                try { detail = objectMapper.readTree(detail).path("error").path("message").asText(detail); } catch (Exception ignored) {}
+                log.error("Groq structured generation failed ({}): {}", retryResponse.statusCode(), detail);
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI structured generation failed (" + retryResponse.statusCode() + "): " + detail);
+            }
+
+            JsonNode retryParsed = tryParseResponse(retryResponse);
+            if (retryParsed != null) {
+                return retryParsed;
+            }
+
+            log.error("Groq returned unparseable JSON on both attempts. Last body snippet: {}",
+                    retryResponse.body() != null && retryResponse.body().length() > 600
+                            ? retryResponse.body().substring(0, 600)
+                            : retryResponse.body());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI returned invalid JSON. Please retry.");
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI generation was interrupted");
+        } catch (Exception e) {
+            log.error("Groq structured generation failed", e);
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI returned invalid JSON. Please retry.");
+        }
+    }
+
+    private JsonNode tryParseResponse(HttpResponse<String> response) {
+        if (response == null || response.statusCode() < 200 || response.statusCode() >= 300) {
+            return null;
+        }
+        try {
             JsonNode root = objectMapper.readTree(response.body());
             JsonNode choice = root.path("choices").path(0);
             String content = choice.path("message").path("content").asText("").trim();
             if (content.isBlank()) {
                 log.warn("Groq returned blank structured content; finish_reason={}", choice.path("finish_reason").asText("unknown"));
-                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Groq returned an empty proposal. Please retry.");
+                return null;
             }
-            // Strip reasoning blocks or markdown code fences if present
-            content = content.replaceAll("(?s)<think>.*?</think>", "").trim();
-            content = content.replaceAll("(?s)^```(?:json)?\\s*", "").replaceAll("(?s)\\s*```$", "").trim();
-            int firstBrace = content.indexOf('{');
-            int lastBrace = content.lastIndexOf('}');
-            if (firstBrace >= 0 && lastBrace > firstBrace) {
-                content = content.substring(firstBrace, lastBrace + 1);
+            JsonNode extracted = extractValidJsonObject(content);
+            if (extracted == null) {
+                log.warn("Could not extract JSON object (finish_reason={}): {}",
+                        choice.path("finish_reason").asText("unknown"),
+                        content.length() > 350 ? content.substring(0, 350) : content);
             }
-            JsonNode parsed = objectMapper.readTree(content);
-            if (!parsed.isObject() || parsed.isEmpty()) {
-                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Groq returned an invalid proposal schema. Please retry.");
-            }
-            return parsed;
-        } catch (ResponseStatusException e) {
-            throw e;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Groq proposal generation was interrupted");
+            return extracted;
         } catch (Exception e) {
-            log.error("Groq structured proposal generation failed", e);
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Groq returned invalid JSON for the proposal. Please retry.");
+            log.warn("JSON response parse error: {}", e.getMessage());
+            return null;
         }
+    }
+
+    private JsonNode extractValidJsonObject(String raw) {
+        String cleaned = raw.replaceAll("(?s)<think>.*?</think>", "").trim();
+
+        // 1. Try direct parse
+        JsonNode direct = tryReadObject(cleaned);
+        if (direct != null) return direct;
+
+        // 2. Try fenced code blocks anywhere in text
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?s)```(?:json)?\\s*(\\{.*?\\})\\s*```").matcher(cleaned);
+        while (m.find()) {
+            JsonNode fenced = tryReadObject(m.group(1));
+            if (fenced != null) return fenced;
+        }
+
+        // 3. Scan balanced { ... } objects and pick the largest valid non-empty JSON object
+        JsonNode best = null;
+        int bestLen = -1;
+        for (int i = 0; i < cleaned.length(); i++) {
+            if (cleaned.charAt(i) != '{') continue;
+            int depth = 0;
+            boolean inStr = false;
+            boolean escaped = false;
+            for (int j = i; j < cleaned.length(); j++) {
+                char c = cleaned.charAt(j);
+                if (escaped) {
+                    escaped = false;
+                    continue;
+                }
+                if (c == '\\' && inStr) {
+                    escaped = true;
+                    continue;
+                }
+                if (c == '"') {
+                    inStr = !inStr;
+                    continue;
+                }
+                if (!inStr) {
+                    if (c == '{') depth++;
+                    else if (c == '}') {
+                        depth--;
+                        if (depth == 0) {
+                            String candidate = cleaned.substring(i, j + 1);
+                            JsonNode parsed = tryReadObject(candidate);
+                            if (parsed != null && candidate.length() > bestLen) {
+                                best = parsed;
+                                bestLen = candidate.length();
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    private JsonNode tryReadObject(String candidate) {
+        if (candidate == null || candidate.isBlank()) return null;
+        try {
+            JsonNode node = objectMapper.readTree(candidate.trim());
+            return (node != null && node.isObject() && !node.isEmpty()) ? node : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private HttpResponse<String> callChatCompletions(String systemPrompt, String userPrompt, boolean useJsonFormat) throws Exception {
+        ObjectNode body = objectMapper.createObjectNode();
+        body.put("model", model);
+        body.put("temperature", 0.15);
+        body.put("max_tokens", 6144);
+        if (useJsonFormat) {
+            body.putObject("response_format").put("type", "json_object");
+        }
+        ArrayNode messages = body.putArray("messages");
+        messages.addObject().put("role", "system").put("content", systemPrompt);
+        messages.addObject().put("role", "user").put("content", userPrompt);
+        HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/chat/completions"))
+                .timeout(Duration.ofSeconds(60))
+                .header("Authorization", "Bearer " + apiKey)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body))).build();
+        return httpClient.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
     public GroqContentGenerator(ObjectMapper objectMapper,

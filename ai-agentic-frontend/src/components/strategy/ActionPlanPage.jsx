@@ -99,7 +99,7 @@ export const ActionPlanPage = () => {
       {/* Page Header */}
       <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16 }}>
         <div className="page-title-block">
-          <div className="page-tag">Leadership & Strategy · Tactical Execution Engine [STRAT-ACTION]</div>
+          <div className="page-tag">Leadership & Strategy · Tactical Execution</div>
           <h2>Plan of Action</h2>
           <p>Strategic action plans, RACI accountability matrices, budget allocations, and tactical step-by-step execution.</p>
         </div>

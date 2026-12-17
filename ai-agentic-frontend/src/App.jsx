@@ -9,6 +9,7 @@ import { AuthModal } from './components/common/AuthModal';
 import { SessionExpiredModal } from './components/common/SessionExpiredModal';
 import { LoginPage } from './components/auth/LoginPage';
 import { triggerSessionExpired } from './store/authSlice';
+import { setActiveRoute } from './store/navigationSlice';
 import { getAccessToken, isTokenExpired, refreshAuth } from './services/apiClient';
 
 // Operations Pages
@@ -25,6 +26,7 @@ import { AutomatedReportsPage } from './components/operations/AutomatedReportsPa
 
 // Marketing Pages
 import { ContentStudioPage } from './components/marketing/ContentStudioPage';
+import { LinkedInOutreachPage } from './components/marketing/LinkedInOutreachPage';
 import { Customer360Page } from './components/marketing/Customer360Page';
 import { PredictiveScoringPage } from './components/marketing/PredictiveScoringPage';
 import { AttributionPage } from './components/marketing/AttributionPage';
@@ -33,7 +35,10 @@ import { ProposalsPage } from './components/marketing/ProposalsPage';
 import { CustomerListsPage } from './components/marketing/CustomerListsPage';
 import { RecommendationsPage } from './components/marketing/RecommendationsPage';
 import { BrochuresCatalogPage } from './components/marketing/BrochuresCatalogPage';
+import { BlogsPortalPage } from './components/marketing/BlogsPortalPage';
+import { BlogStudioPage } from './components/marketing/BlogStudioPage';
 import { SeoKeywordsPage } from './components/marketing/SeoKeywordsPage';
+import { ChatbotMonitorPage } from './components/marketing/ChatbotMonitorPage';
 
 // Strategy & Leadership Pages
 import { GoalsPage } from './components/strategy/GoalsPage';
@@ -67,8 +72,12 @@ import { InfrastructureSecurityPage } from './components/security/Infrastructure
 
 const PageRouter = () => {
   const route = useSelector((s) => s.navigation.activeRoute);
+  const authUser = useSelector((s) => s.auth.user);
+  const effectiveRoute = authUser?.role === 'MARKETING_CLIENT' && !String(route || '').startsWith('marketing')
+    ? 'marketing.leads'
+    : route;
 
-  switch (route) {
+  switch (effectiveRoute) {
     case 'operations.projects':             return <ProjectsPage />;
     case 'operations.status':               return <StatusPage />;
     case 'operations.planner':              return <PlannerTeamPage />;
@@ -85,8 +94,12 @@ const PageRouter = () => {
     case 'marketing.lists':         return <CustomerListsPage />;
     case 'marketing.recs':          return <RecommendationsPage />;
     case 'marketing.collateral':    return <BrochuresCatalogPage />;
+    case 'marketing.blogs':         return <BlogsPortalPage />;
+    case 'marketing.blogStudio':    return <BlogStudioPage />;
     case 'marketing.seo':           return <SeoKeywordsPage />;
     case 'marketing.studio':        return <ContentStudioPage />;
+    case 'marketing.linkedin':      return <LinkedInOutreachPage />;
+    case 'marketing.chatbot':       return <ChatbotMonitorPage />;
     case 'marketing.customer360':   return <Customer360Page />;
     case 'marketing.scoring':       return <PredictiveScoringPage />;
     case 'marketing.attribution':   return <AttributionPage />;
@@ -126,6 +139,15 @@ export const App = () => {
   const dispatch = useDispatch();
   const theme = useSelector((s) => s.theme.mode);
   const isAuthenticated = useSelector((s) => s.auth.isAuthenticated);
+  const authUser = useSelector((s) => s.auth.user);
+  const activeRoute = useSelector((s) => s.navigation.activeRoute);
+
+  // Enforce Marketing-only navigation for MARKETING_CLIENT accounts
+  useEffect(() => {
+    if (isAuthenticated && authUser?.role === 'MARKETING_CLIENT' && !String(activeRoute || '').startsWith('marketing')) {
+      dispatch(setActiveRoute('marketing.leads'));
+    }
+  }, [isAuthenticated, authUser?.role, activeRoute, dispatch]);
 
   // Monitor session validity and listen to session-expired events
   useEffect(() => {

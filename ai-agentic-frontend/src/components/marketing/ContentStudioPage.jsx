@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { createCampaign } from '../../store/marketingSlice';
+import { createCampaign, deleteCampaignLocal } from '../../store/marketingSlice';
 import { addAuditLog } from '../../store/governanceSlice';
 import {
   Mail, CheckCircle, ShieldCheck, Send, Eye,
@@ -8,12 +8,14 @@ import {
   Bold, Italic, Underline, List, ListOrdered, Link2, Type, Code, Eraser, XCircle, Paperclip,
   Inbox, MessageSquare, MousePointer, Activity, MailCheck
 } from 'lucide-react';
+import { MailSettingsModal } from './MailSettingsModal';
 import {
   getContactsByDomain,
   generateAiEmailDraft,
   sendBulkCampaign,
   getCampaignStatus,
   cancelCampaign,
+  deleteCampaign,
   listEmailTemplates,
   createEmailTemplate,
   deleteEmailTemplate,
@@ -37,7 +39,9 @@ export const ContentStudioPage = () => {
 
   // Tabs
   const [activeTab, setActiveTab] = useState('Sender');
+  const [showMailSettingsModal, setShowMailSettingsModal] = useState(false);
   const [backendCampaigns, setBackendCampaigns] = useState([]);
+  const [deletingCampaignId, setDeletingCampaignId] = useState(null);
 
   // Audience targeting state
   const [audienceType, setAudienceType] = useState(() => {
@@ -596,6 +600,7 @@ export const ContentStudioPage = () => {
       });
 
       showFeedback(`Reply sent successfully to ${replyTarget.senderEmail}!`, 'success');
+      fetchCampaignsList();
 
       if (!replyTarget.isRead) {
         handleMarkReplyRead(replyTarget.id);
@@ -797,7 +802,7 @@ export const ContentStudioPage = () => {
     }
 
     if (defaultSender && fromEmail && !allowedSenders.some(s => s.toLowerCase() === fromEmail.trim().toLowerCase())) {
-      showFeedback(`Sender email "${fromEmail}" must match backend env (SMTP_FROM: ${defaultSender})`, 'error');
+      showFeedback(`Sender email "${fromEmail}" is not in your verified sender list (${defaultSender}).`, 'error');
       return;
     }
 
@@ -886,7 +891,7 @@ export const ContentStudioPage = () => {
               clearInterval(intervalId);
               fetchCampaignsList();
               const msg = status.status === 'COMPLETED'
-                ? `Campaign completed! ${status.sentCount || 0} / ${status.totalRecipients || 0} emails delivered safely with GoDaddy rate pacing.`
+                ? `Campaign completed! ${status.sentCount || 0} / ${status.totalRecipients || 0} emails delivered safely with automated rate pacing.`
                 : `Campaign finished with status: ${status.status} (${status.sentCount || 0} sent, ${status.bouncedCount || 0} failed).`;
               showFeedback(msg, status.status === 'COMPLETED' ? 'success' : 'error');
             }
@@ -938,6 +943,33 @@ export const ContentStudioPage = () => {
     }
   };
 
+  // Handle Delete Campaign
+  const handleDeleteCampaign = async (camp) => {
+    const cid = camp.campaignId || camp.id;
+    const label = camp.campaignName || camp.title || cid;
+    if (!cid) return;
+    if (!window.confirm(`Delete campaign "${label}"? This action cannot be undone.`)) {
+      return;
+    }
+    setDeletingCampaignId(cid);
+    try {
+      if (camp.campaignId) {
+        await deleteCampaign(camp.campaignId);
+        setBackendCampaigns(prev => prev.filter(c => (c.campaignId || c.id) !== camp.campaignId));
+      }
+      dispatch(deleteCampaignLocal(cid));
+      if (activeCampaignResult?.campaignId === cid) {
+        setActiveCampaignResult(null);
+        setTrackingStatus(null);
+      }
+      showFeedback(`Campaign "${label}" deleted.`);
+    } catch (err) {
+      showFeedback(`Failed to delete campaign: ${err.message}`, 'error');
+    } finally {
+      setDeletingCampaignId(null);
+    }
+  };
+
   // Handle Save Template
   const handleSaveTemplate = async () => {
     if (!newTemplateName.trim()) return;
@@ -950,6 +982,7 @@ export const ContentStudioPage = () => {
         tone: aiTone,
       });
       setTemplates(prev => [created, ...prev]);
+      fetchTemplates();
       setShowSaveTemplateModal(false);
       setNewTemplateName('');
       showFeedback(`Saved template "${created.name}".`);
@@ -975,14 +1008,19 @@ export const ContentStudioPage = () => {
       <div className="page-header">
         <div className="page-title-block">
           <div className="page-tag">Marketing · Email Sender & Bulk Outreach</div>
-          <h2>Email Sender — Domain Blast & Campaign Manager</h2>
+          <h2>Email Sender — Campaigns & Outreach</h2>
           <p>
-            Target specific customer domains (e.g. <code>@volvo.se</code>), generate AI-personalized email drafts,
-            and send bulk SMTP campaigns via <code>/api/marketing/campaigns/send-bulk</code>.
-            Requires <code>SMTP_HOST</code>, <code>SMTP_PORT</code>, <code>SMTP_USERNAME</code>, <code>SMTP_PASSWORD</code> and <code>SMTP_FROM</code> configured on the server.
+            Target customer domains or saved segments, compose AI-personalized drafts, and launch tracked email campaigns with real-time engagement analytics.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            className="btn btn-sm btn-ghost"
+            onClick={() => setShowMailSettingsModal(true)}
+            title="Configure per-workspace SMTP & IMAP mail server"
+          >
+            <Server size={13} /> Mail Settings
+          </button>
           <button
             className={`btn btn-sm ${activeTab === 'Sender' ? 'btn-solid' : 'btn-ghost'}`}
             onClick={() => setActiveTab('Sender')}
@@ -1000,7 +1038,10 @@ export const ContentStudioPage = () => {
           </button>
           <button
             className={`btn btn-sm ${activeTab === 'Templates' ? 'btn-solid' : 'btn-ghost'}`}
-            onClick={() => setActiveTab('Templates')}
+            onClick={() => {
+              setActiveTab('Templates');
+              fetchTemplates();
+            }}
           >
             <FileText size={13} /> Email Templates ({templates.length})
           </button>
@@ -1038,19 +1079,6 @@ export const ContentStudioPage = () => {
             )}
           </button>
         </div>
-      </div>
-
-      {/* SMTP Configuration Notice */}
-      <div style={{
-        padding: '10px 14px', borderRadius: 8, fontSize: 12, marginBottom: 16,
-        display: 'flex', alignItems: 'center', gap: 8,
-        background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.25)',
-        color: '#92400e',
-      }}>
-        <Server size={13} style={{ flexShrink: 0 }} />
-        <span>
-          <strong>SMTP & Verified Senders:</strong> Set <code>SMTP_HOST</code>, <code>SMTP_PORT</code>, <code>SMTP_USERNAME</code>, <code>SMTP_PASSWORD</code>, <code>SMTP_FROM</code> and optional <code>SMTP_ALLOWED_FROM</code> in your server environment. The entered From Email must match one of your configured verified addresses.
-        </span>
       </div>
 
       {notice && (
@@ -1439,7 +1467,7 @@ export const ContentStudioPage = () => {
                   <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span>From Email (Verified Sender)</span>
                     <span style={{ fontSize: 10, color: 'var(--brand-primary, #2563eb)' }}>
-                      {defaultSender ? `BACKEND ENV: ${defaultSender}` : 'SMTP_FROM'}
+                      {defaultSender ? `Verified: ${defaultSender}` : 'Verified Sender'}
                     </span>
                   </label>
                   <input
@@ -1448,7 +1476,7 @@ export const ContentStudioPage = () => {
                     className="input"
                     value={fromEmail}
                     onChange={e => setFromEmail(e.target.value)}
-                    placeholder={defaultSender ? defaultSender : 'Must match backend env (SMTP_FROM)'}
+                    placeholder={defaultSender ? defaultSender : 'Verified sender email'}
                   />
                   {allowedSenders.length > 0 && (
                     <datalist id="allowed-senders-list">
@@ -1464,10 +1492,10 @@ export const ContentStudioPage = () => {
                         : '#dc2626',
                     }}>
                       {allowedSenders.some(s => s.toLowerCase() === fromEmail.trim().toLowerCase())
-                        ? `✓ Matches backend verified env sender (${fromEmail})`
+                        ? `✓ Verified sender (${fromEmail})`
                         : fromEmail
-                          ? `⚠ Address must match backend env (SMTP_FROM: ${defaultSender})`
-                          : `Defaulting to backend env: ${defaultSender}`}
+                          ? `⚠ Must use a verified sender address (${defaultSender})`
+                          : `Defaulting to verified sender: ${defaultSender}`}
                     </div>
                   )}
                 </div>
@@ -2149,7 +2177,7 @@ export const ContentStudioPage = () => {
                               {isSendingLoop && (
                                 <span style={{ marginLeft: 8, fontSize: 11, color: '#0284c7' }}>
                                   {(trackingStatus.sentCount > 0 && trackingStatus.sentCount % 25 === 0 && trackingStatus.sentCount < (trackingStatus.totalRecipients || 1))
-                                    ? '⏸ Cooldown active (60s wait for GoDaddy rate limit)'
+                                    ? '⏸ Cooldown active (60s batch pacing pause)'
                                     : '🚀 Sending batch (25/min safe mode)...'}
                                 </span>
                               )}
@@ -2173,7 +2201,7 @@ export const ContentStudioPage = () => {
                 })()
               )}
 
-              {/* GoDaddy Rate Pacing Info Pill */}
+              {/* Smart Delivery Pacing Info Pill */}
               <div style={{
                 fontSize: 11.5,
                 color: '#0369a1',
@@ -2187,7 +2215,7 @@ export const ContentStudioPage = () => {
                 gap: 6
               }}>
                 <span>🛡️</span>
-                <span><strong>GoDaddy Rate Limit Protection:</strong> Pacing at <strong>25 emails/minute</strong> with 60s cooldown between batches to prevent mailbox bans.</span>
+                <span><strong>Sender Reputation Protection:</strong> Pacing at <strong>25 emails/minute</strong> with 60s cooldown between batches to ensure high deliverability.</span>
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
@@ -2278,6 +2306,16 @@ export const ContentStudioPage = () => {
                             <XCircle size={11} /> Cancel
                           </button>
                         )}
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-xs"
+                          style={{ color: '#dc2626', padding: '3px 6px' }}
+                          onClick={() => handleDeleteCampaign(camp)}
+                          disabled={deletingCampaignId === (camp.campaignId || camp.id)}
+                          title="Delete campaign"
+                        >
+                          <Trash2 size={12} />
+                        </button>
                       </div>
                     </div>
                     <h4 style={{ fontSize: 14, fontWeight: 700, margin: '0 0 6px' }}>{camp.title || camp.campaignName}</h4>
@@ -2294,7 +2332,12 @@ export const ContentStudioPage = () => {
                   <div style={{ paddingTop: 10, borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, color: 'var(--text-muted)' }}>
                     <span>{camp.createdAt || (camp.dispatchedAt ? new Date(camp.dispatchedAt).toLocaleString() : 'Recent')}</span>
                     {camp.sentCount !== undefined ? (
-                      <span><strong>{camp.sentCount}</strong> / {camp.totalRecipients || 0} sent</span>
+                      <span>
+                        <strong>{camp.sentCount}</strong> / {camp.totalRecipients || 0} sent
+                        {(camp.openedCount > 0 || camp.clickedCount > 0) && (
+                          <> · {camp.openedCount || 0} opens · {camp.clickedCount || 0} clicks</>
+                        )}
+                      </span>
                     ) : (
                       <span>{camp.metrics?.targetReach || 'Active'}</span>
                     )}
@@ -2371,7 +2414,7 @@ export const ContentStudioPage = () => {
                 <Inbox size={18} color="var(--brand-primary, #2563eb)" /> Inbound Replies & Engagement Tracking
               </h3>
               <p style={{ margin: '3px 0 0', fontSize: 12, color: 'var(--text-muted)' }}>
-                Real-time tracking of recipient opens, link clicks, and inbound responses from ALL recipients (enterprise clients, leads, and schools) synchronized directly from GoDaddy IMAP (<code>ab2@o2i.tech</code>).
+                Real-time tracking of recipient opens, link clicks, and inbound email replies synchronized with your connected mailbox.
               </p>
             </div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -2409,7 +2452,7 @@ export const ContentStudioPage = () => {
                 }}
               >
                 <RefreshCw size={13} className={isSyncingReplies ? 'spin' : ''} />
-                {isSyncingReplies ? 'Syncing GoDaddy Inbox...' : 'Sync Replies Now'}
+                {isSyncingReplies ? 'Syncing Inbox...' : 'Sync Replies Now'}
               </button>
             </div>
           </div>
@@ -2502,7 +2545,7 @@ export const ContentStudioPage = () => {
                 {trackingSummary.totalReplies} <span style={{ fontSize: 12, fontWeight: 600, color: '#ef4444' }}>{trackingSummary.unreadReplies > 0 ? `(${trackingSummary.unreadReplies} new)` : ''}</span>
               </div>
               <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
-                Synced from GoDaddy IMAP
+                Synced from mailbox
               </div>
             </div>
           </div>
@@ -2677,7 +2720,7 @@ export const ContentStudioPage = () => {
                     </div>
                     <div>
                       When any recipient (enterprise company, lead, client, or school) replies to your email, their message will appear here automatically.
-                      Click <strong>"Sync Replies Now"</strong> above to check your GoDaddy mailbox.
+                      Click <strong>"Sync Replies Now"</strong> above to check your mailbox for new messages.
                     </div>
                   </div>
                 );
@@ -3762,6 +3805,11 @@ export const ContentStudioPage = () => {
           </div>
         </div>
       )}
+
+      <MailSettingsModal
+        open={showMailSettingsModal}
+        onClose={() => setShowMailSettingsModal(false)}
+      />
     </div>
   );
 };

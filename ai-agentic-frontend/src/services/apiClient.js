@@ -225,7 +225,7 @@ export async function register({
  * Status: 200 OK
  */
 export async function login({
-  tenantId = DEFAULT_TENANT_ID,
+  tenantId = null,
   email,
   password,
 }) {
@@ -234,7 +234,7 @@ export async function login({
   }
 
   const payload = {
-    tenantId: tenantId || DEFAULT_TENANT_ID,
+    tenantId: tenantId || null,
     email: email.trim().toLowerCase(),
     password,
   };
@@ -255,6 +255,51 @@ export async function login({
   const data = await res.json();
   setAuthTokens(data);
   return data;
+}
+
+export async function switchWorkspace(tenantId) {
+  const res = await fetch(`${BACKEND_URL}/api/auth/switch-tenant`, {
+    method: 'POST',
+    headers: getAuthHeaders({
+      'Content-Type': 'application/json',
+      'X-Refresh-Token': getRefreshToken(),
+    }),
+    body: JSON.stringify({ tenantId }),
+  });
+  if (!res.ok) {
+    throw new Error(await parseErrorResponse(res, 'Failed to switch workspace'));
+  }
+  const data = await res.json();
+  setAuthTokens(data);
+  return data;
+}
+
+export async function getAdminWorkspaces() {
+  const res = await fetch(`${BACKEND_URL}/api/auth/admin/workspaces`, {
+    headers: getAuthHeaders({ Accept: 'application/json' }),
+  });
+  if (!res.ok) throw new Error(await parseErrorResponse(res, 'Failed to load workspaces'));
+  return res.json();
+}
+
+export async function createAdminClientAccount(payload) {
+  const res = await fetch(`${BACKEND_URL}/api/auth/admin/users`, {
+    method: 'POST',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json', Accept: 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseErrorResponse(res, 'Failed to create client account'));
+  return res.json();
+}
+
+export async function updateAdminClientUser(userId, payload) {
+  const res = await fetch(`${BACKEND_URL}/api/auth/admin/users/${encodeURIComponent(userId)}`, {
+    method: 'PATCH',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json', Accept: 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseErrorResponse(res, 'Failed to update client account'));
+  return res.json();
 }
 
 /**
@@ -1396,6 +1441,112 @@ export async function deleteMarketingAsset(assetId) {
   return true;
 }
 
+/**
+ * Inspect Available Auto-Context Sources for Brochure & Video Generation
+ * GET /api/marketing/media/auto-sources
+ */
+export async function getMediaAutoSources() {
+  let headers = getAuthHeaders({ 'Accept': 'application/json' });
+  let res = await fetch(`${BACKEND_URL}/api/marketing/media/auto-sources`, {
+    method: 'GET',
+    headers,
+  });
+  if (res.status === 401 && getRefreshToken()) {
+    try {
+      const refreshed = await refreshAuth();
+      if (refreshed?.accessToken) {
+        headers = getAuthHeaders({ 'Accept': 'application/json' });
+        res = await fetch(`${BACKEND_URL}/api/marketing/media/auto-sources`, { method: 'GET', headers });
+      }
+    } catch {}
+  }
+  if (!res.ok) {
+    const err = await parseErrorResponse(res, 'Failed to load auto data sources');
+    throw new Error(err);
+  }
+  return res.json();
+}
+
+/**
+ * List Auto-Generated Brochure & Video Jobs
+ * GET /api/marketing/media/jobs
+ */
+export async function listMediaJobs() {
+  let headers = getAuthHeaders({ 'Accept': 'application/json' });
+  let res = await fetch(`${BACKEND_URL}/api/marketing/media/jobs`, {
+    method: 'GET',
+    headers,
+  });
+  if (res.status === 401 && getRefreshToken()) {
+    try {
+      const refreshed = await refreshAuth();
+      if (refreshed?.accessToken) {
+        headers = getAuthHeaders({ 'Accept': 'application/json' });
+        res = await fetch(`${BACKEND_URL}/api/marketing/media/jobs`, { method: 'GET', headers });
+      }
+    } catch {}
+  }
+  if (!res.ok) return [];
+  return res.json();
+}
+
+/**
+ * Launch Automatic Brochure &/or Video Generation
+ * POST /api/marketing/media/generate
+ */
+export async function generateMarketingMedia(payload) {
+  let headers = getAuthHeaders({ 'Content-Type': 'application/json', 'Accept': 'application/json' });
+  let res = await fetch(`${BACKEND_URL}/api/marketing/media/generate`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload || {}),
+  });
+  if (res.status === 401 && getRefreshToken()) {
+    try {
+      const refreshed = await refreshAuth();
+      if (refreshed?.accessToken) {
+        headers = getAuthHeaders({ 'Content-Type': 'application/json', 'Accept': 'application/json' });
+        res = await fetch(`${BACKEND_URL}/api/marketing/media/generate`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(payload || {}),
+        });
+      }
+    } catch {}
+  }
+  if (!res.ok) {
+    const err = await parseErrorResponse(res, 'Failed to start generation');
+    throw new Error(err);
+  }
+  return res.json();
+}
+
+/**
+ * Delete a Media Generation Job
+ * DELETE /api/marketing/media/jobs/:jobId
+ */
+export async function deleteMediaJob(jobId) {
+  if (!jobId) return true;
+  let headers = getAuthHeaders();
+  let res = await fetch(`${BACKEND_URL}/api/marketing/media/jobs/${encodeURIComponent(jobId)}`, {
+    method: 'DELETE',
+    headers,
+  });
+  if (res.status === 401 && getRefreshToken()) {
+    try {
+      const refreshed = await refreshAuth();
+      if (refreshed?.accessToken) {
+        headers = getAuthHeaders();
+        res = await fetch(`${BACKEND_URL}/api/marketing/media/jobs/${encodeURIComponent(jobId)}`, {
+          method: 'DELETE',
+          headers,
+        });
+      }
+    } catch {}
+  }
+  return res.ok || res.status === 204;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // 6. MARKETING: DOMAIN CAMPAIGNS, TEMPLATES & AI CONTENT STUDIO APIS
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1648,6 +1799,41 @@ export async function cancelCampaign(campaignId) {
   }
 
   return res.json();
+}
+
+/**
+ * Delete Campaign
+ * DELETE /api/marketing/campaigns/:campaignId
+ * Header: Authorization: Bearer <accessToken>
+ * Status: 204 No Content
+ */
+export async function deleteCampaign(campaignId) {
+  if (!campaignId) throw new Error('campaignId is required');
+
+  let headers = getAuthHeaders();
+  let res = await fetch(`${BACKEND_URL}/api/marketing/campaigns/${encodeURIComponent(campaignId)}`, {
+    method: 'DELETE',
+    headers,
+  });
+
+  if (res.status === 401 && getRefreshToken()) {
+    try {
+      const refreshed = await refreshAuth();
+      if (refreshed?.accessToken) {
+        headers = getAuthHeaders();
+        res = await fetch(`${BACKEND_URL}/api/marketing/campaigns/${encodeURIComponent(campaignId)}`, {
+          method: 'DELETE',
+          headers,
+        });
+      }
+    } catch {}
+  }
+
+  if (!res.ok && res.status !== 204) {
+    const err = await parseErrorResponse(res, 'Failed to delete campaign');
+    throw new Error(err);
+  }
+  return true;
 }
 
 /**
@@ -2866,6 +3052,477 @@ export async function getTrackingEvents() {
   if (!res.ok) return [];
   return res.json();
 }
+
+// ==========================================
+// MARKETING - CHATBOT MONITORING API
+// ==========================================
+
+async function fetchChatbotMonitoringJson(path, fallbackError) {
+  let headers = getAuthHeaders();
+  let res = await fetch(`${BACKEND_URL}/api/marketing/chatbot-monitoring${path}`, {
+    method: 'GET',
+    headers,
+  });
+
+  if (res.status === 401 && getRefreshToken()) {
+    try {
+      const refreshed = await refreshAuth();
+      if (refreshed?.accessToken) {
+        headers = getAuthHeaders();
+        res = await fetch(`${BACKEND_URL}/api/marketing/chatbot-monitoring${path}`, {
+          method: 'GET',
+          headers,
+        });
+      }
+    } catch {}
+  }
+
+  if (!res.ok) {
+    const err = await parseErrorResponse(res, fallbackError);
+    throw new Error(err);
+  }
+  return res.json();
+}
+
+export function getChatbotMonitoringStatus() {
+  return fetchChatbotMonitoringJson('/status', 'Failed to load chatbot monitoring status');
+}
+
+export function getChatbotMonitoringStats() {
+  return fetchChatbotMonitoringJson('/stats', 'Failed to load chatbot stats');
+}
+
+export function listChatbotConversations(page = 1, perPage = 20) {
+  return fetchChatbotMonitoringJson(
+    `/conversations?page=${encodeURIComponent(page)}&perPage=${encodeURIComponent(perPage)}`,
+    'Failed to load chatbot conversations'
+  );
+}
+
+export function getChatbotConversationDetail(conversationId, page = 1, perPage = 50) {
+  if (!conversationId) throw new Error('conversationId is required');
+  return fetchChatbotMonitoringJson(
+    `/conversations/${encodeURIComponent(conversationId)}?page=${encodeURIComponent(page)}&perPage=${encodeURIComponent(perPage)}`,
+    'Failed to load conversation messages'
+  );
+}
+
+export function listChatbotProductInterests() {
+  return fetchChatbotMonitoringJson('/products', 'Failed to load product interests');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 9. MARKETING: LEAD MANAGEMENT, CUSTOM CATEGORIES & REFERENCE CHANNELS APIS
+// ─────────────────────────────────────────────────────────────────────────────
+
+async function requestMarketingLeads(path = '', options = {}, fallbackError = 'Lead request failed') {
+  const method = options.method || 'GET';
+  const baseHeaders = options.body
+    ? { 'Content-Type': 'application/json', 'Accept': 'application/json' }
+    : { 'Accept': 'application/json' };
+  let headers = getAuthHeaders(baseHeaders);
+  const url = `${BACKEND_URL}/api/marketing/leads${path}`;
+
+  let res = await fetch(url, { ...options, method, headers });
+  if (res.status === 401 && getRefreshToken()) {
+    try {
+      const refreshed = await refreshAuth();
+      if (refreshed?.accessToken) {
+        headers = getAuthHeaders(baseHeaders);
+        res = await fetch(url, { ...options, method, headers });
+      }
+    } catch {}
+  }
+
+  if (res.status === 204) return true;
+  if (!res.ok) {
+    const err = await parseErrorResponse(res, fallbackError);
+    throw new Error(err);
+  }
+  return res.json();
+}
+
+export function listLeads() {
+  return requestMarketingLeads('', {}, 'Failed to load leads');
+}
+
+export function createLead(payload) {
+  return requestMarketingLeads('', { method: 'POST', body: JSON.stringify(payload) }, 'Failed to create lead');
+}
+
+export function updateLead(leadId, payload) {
+  return requestMarketingLeads(`/${encodeURIComponent(leadId)}`, { method: 'PUT', body: JSON.stringify(payload) }, 'Failed to update lead');
+}
+
+export function deleteLead(leadId) {
+  return requestMarketingLeads(`/${encodeURIComponent(leadId)}`, { method: 'DELETE' }, 'Failed to delete lead');
+}
+
+export function addLeadInteractionApi(leadId, payload) {
+  return requestMarketingLeads(`/${encodeURIComponent(leadId)}/interactions`, { method: 'POST', body: JSON.stringify(payload) }, 'Failed to log interaction');
+}
+
+export function listLeadCategories() {
+  return requestMarketingLeads('/categories', {}, 'Failed to load lead categories');
+}
+
+export function createLeadCategory(payload) {
+  return requestMarketingLeads('/categories', { method: 'POST', body: JSON.stringify(payload) }, 'Failed to create category');
+}
+
+export function deleteLeadCategory(categoryId) {
+  return requestMarketingLeads(`/categories/${encodeURIComponent(categoryId)}`, { method: 'DELETE' }, 'Failed to delete category');
+}
+
+export function listLeadChannels() {
+  return requestMarketingLeads('/channels', {}, 'Failed to load reference channels');
+}
+
+export function createLeadChannel(payload) {
+  return requestMarketingLeads('/channels', { method: 'POST', body: JSON.stringify(payload) }, 'Failed to create reference channel');
+}
+
+export function deleteLeadChannel(channelId) {
+  return requestMarketingLeads(`/channels/${encodeURIComponent(channelId)}`, { method: 'DELETE' }, 'Failed to delete reference channel');
+}
+
+export async function importLeadsCsv({
+  file,
+  defaultCategoryId,
+  defaultReferenceChannelId,
+  defaultStatus,
+  defaultPipeline,
+  defaultAssignedTo,
+}) {
+  if (!file) throw new Error('CSV file is required');
+  const formData = new FormData();
+  formData.append('file', file);
+  if (defaultCategoryId) formData.append('defaultCategoryId', defaultCategoryId);
+  if (defaultReferenceChannelId) formData.append('defaultReferenceChannelId', defaultReferenceChannelId);
+  if (defaultStatus) formData.append('defaultStatus', defaultStatus);
+  if (defaultPipeline) formData.append('defaultPipeline', defaultPipeline);
+  if (defaultAssignedTo) formData.append('defaultAssignedTo', defaultAssignedTo);
+
+  let headers = getAuthHeaders();
+  const url = `${BACKEND_URL}/api/marketing/leads/import-csv`;
+  let res = await fetch(url, { method: 'POST', headers, body: formData });
+  if (res.status === 401 && getRefreshToken()) {
+    try {
+      const refreshed = await refreshAuth();
+      if (refreshed?.accessToken) {
+        headers = getAuthHeaders();
+        res = await fetch(url, { method: 'POST', headers, body: formData });
+      }
+    } catch {}
+  }
+  if (!res.ok) {
+    const err = await parseErrorResponse(res, 'Failed to import leads CSV');
+    throw new Error(err);
+  }
+  return res.json();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 10. MARKETING: HYBRID LINKEDIN DM OUTREACH APIS
+// ─────────────────────────────────────────────────────────────────────────────
+
+async function requestLinkedInOutreach(path = '', options = {}, fallbackError = 'LinkedIn outreach request failed') {
+  const method = options.method || 'GET';
+  const baseHeaders = options.body
+    ? { 'Content-Type': 'application/json', 'Accept': 'application/json' }
+    : { 'Accept': 'application/json' };
+  let headers = getAuthHeaders(baseHeaders);
+  const url = `${BACKEND_URL}/api/marketing/linkedin${path}`;
+
+  let res = await fetch(url, { ...options, method, headers });
+  if (res.status === 401 && getRefreshToken()) {
+    try {
+      const refreshed = await refreshAuth();
+      if (refreshed?.accessToken) {
+        headers = getAuthHeaders(baseHeaders);
+        res = await fetch(url, { ...options, method, headers });
+      }
+    } catch {}
+  }
+
+  if (res.status === 204) return true;
+  if (!res.ok) {
+    const err = await parseErrorResponse(res, fallbackError);
+    throw new Error(err);
+  }
+  return res.json();
+}
+
+export function getLinkedInOverview() {
+  return requestLinkedInOutreach('/overview', {}, 'Failed to load LinkedIn outreach overview');
+}
+
+export function getLinkedInStatus() {
+  return requestLinkedInOutreach('/status', {}, 'Failed to load LinkedIn status');
+}
+
+export function saveLinkedInAccount(payload) {
+  return requestLinkedInOutreach('/accounts', { method: 'POST', body: JSON.stringify(payload) }, 'Failed to save LinkedIn account');
+}
+
+export function deleteLinkedInAccount(accountId) {
+  return requestLinkedInOutreach(`/accounts/${encodeURIComponent(accountId)}`, { method: 'DELETE' }, 'Failed to delete LinkedIn account');
+}
+
+export function createLinkedInHostedAuth(successRedirectUrl) {
+  return requestLinkedInOutreach(
+    '/hosted-auth',
+    { method: 'POST', body: JSON.stringify({ successRedirectUrl }) },
+    'Failed to initialize LinkedIn Cloud connection'
+  );
+}
+
+export function createLinkedInCampaign(payload) {
+  return requestLinkedInOutreach('/campaigns', { method: 'POST', body: JSON.stringify(payload) }, 'Failed to create LinkedIn DM campaign');
+}
+
+export function deleteLinkedInCampaign(campaignId) {
+  return requestLinkedInOutreach(`/campaigns/${encodeURIComponent(campaignId)}`, { method: 'DELETE' }, 'Failed to delete LinkedIn campaign');
+}
+
+export function listLinkedInCampaignMessages(campaignId) {
+  return requestLinkedInOutreach(`/campaigns/${encodeURIComponent(campaignId)}/messages`, {}, 'Failed to load campaign messages');
+}
+
+export function generateLinkedInLeadDraft(leadId, payload = {}) {
+  return requestLinkedInOutreach(
+    `/leads/${encodeURIComponent(leadId)}/generate-draft`,
+    { method: 'POST', body: JSON.stringify(payload) },
+    'Failed to generate LinkedIn DM draft'
+  );
+}
+
+export function updateLinkedInMessage(messageId, payload) {
+  return requestLinkedInOutreach(
+    `/messages/${encodeURIComponent(messageId)}`,
+    { method: 'PUT', body: JSON.stringify(payload) },
+    'Failed to update LinkedIn message'
+  );
+}
+
+export function markLinkedInMessageSent(messageId, { step, force = false } = {}) {
+  return requestLinkedInOutreach(
+    `/messages/${encodeURIComponent(messageId)}/mark-sent`,
+    { method: 'POST', body: JSON.stringify({ step, force }) },
+    'Failed to mark LinkedIn message as sent'
+  );
+}
+
+export function autoSendLinkedInMessage(messageId, { step } = {}) {
+  return requestLinkedInOutreach(
+    `/messages/${encodeURIComponent(messageId)}/auto-send`,
+    { method: 'POST', body: JSON.stringify({ step }) },
+    'Failed to auto-send LinkedIn DM'
+  );
+}
+
+export function skipLinkedInMessage(messageId) {
+  return requestLinkedInOutreach(`/messages/${encodeURIComponent(messageId)}/skip`, { method: 'POST' }, 'Failed to skip message');
+}
+
+export function recordLinkedInReply(messageId, replyText) {
+  return requestLinkedInOutreach(
+    `/messages/${encodeURIComponent(messageId)}/reply`,
+    { method: 'POST', body: JSON.stringify({ replyText }) },
+    'Failed to record LinkedIn reply'
+  );
+}
+
+export function startLinkedInAutoCampaign(campaignId) {
+  return requestLinkedInOutreach(
+    `/campaigns/${encodeURIComponent(campaignId)}/start-auto`,
+    { method: 'POST' },
+    'Failed to start auto campaign'
+  );
+}
+
+export function pauseLinkedInAutoCampaign(campaignId) {
+  return requestLinkedInOutreach(
+    `/campaigns/${encodeURIComponent(campaignId)}/pause-auto`,
+    { method: 'POST' },
+    'Failed to pause auto campaign'
+  );
+}
+
+export function retryLinkedInFailedMessages(campaignId) {
+  return requestLinkedInOutreach(
+    `/campaigns/${encodeURIComponent(campaignId)}/retry-failed`,
+    { method: 'POST' },
+    'Failed to retry failed messages'
+  );
+}
+
+export function requeueLinkedInCampaign(campaignId, step = 'DM_1') {
+  return requestLinkedInOutreach(
+    `/campaigns/${encodeURIComponent(campaignId)}/requeue-all?step=${encodeURIComponent(step)}`,
+    { method: 'POST' },
+    'Failed to re-queue campaign messages'
+  );
+}
+
+// =========================================================================
+// Free AI Blog Auto-Creator & Multi-Platform Publisher
+// =========================================================================
+
+async function requestBlogStudio(path, options = {}, fallbackError = 'Blog request failed') {
+  const method = options.method || 'GET';
+  const baseHeaders = options.body
+    ? { 'Content-Type': 'application/json', 'Accept': 'application/json' }
+    : { 'Accept': 'application/json' };
+  let headers = getAuthHeaders(baseHeaders);
+  const url = `${BACKEND_URL}/api/marketing/blogs${path}`;
+
+  let res = await fetch(url, { ...options, method, headers });
+  if (res.status === 401 && getRefreshToken()) {
+    try {
+      const refreshed = await refreshAuth();
+      if (refreshed?.accessToken) {
+        headers = getAuthHeaders(baseHeaders);
+        res = await fetch(url, { ...options, method, headers });
+      }
+    } catch {}
+  }
+
+  if (res.status === 204) return true;
+  if (!res.ok) {
+    const err = await parseErrorResponse(res, fallbackError);
+    throw new Error(err);
+  }
+  return res.json();
+}
+
+export function getBlogOverview() {
+  return requestBlogStudio('/overview', {}, 'Failed to load blog overview');
+}
+
+export function listBlogPosts() {
+  return requestBlogStudio('/posts', {}, 'Failed to load blog posts');
+}
+
+export function generateBlogPost(payload) {
+  return requestBlogStudio('/generate', { method: 'POST', body: JSON.stringify(payload || {}) }, 'Failed to generate blog post');
+}
+
+export function updateBlogPost(postId, payload) {
+  return requestBlogStudio(`/posts/${encodeURIComponent(postId)}`, { method: 'PUT', body: JSON.stringify(payload) }, 'Failed to update blog post');
+}
+
+export function publishBlogPost(postId, payload = {}) {
+  return requestBlogStudio(`/posts/${encodeURIComponent(postId)}/publish`, { method: 'POST', body: JSON.stringify(payload) }, 'Failed to publish blog post');
+}
+
+export function queueBlogSocialPost(postId, payload = {}) {
+  return requestBlogStudio(`/posts/${encodeURIComponent(postId)}/queue-social`, { method: 'POST', body: JSON.stringify(payload) }, 'Failed to queue blog auto-post');
+}
+
+export function deleteBlogPost(postId) {
+  return requestBlogStudio(`/posts/${encodeURIComponent(postId)}`, { method: 'DELETE' }, 'Failed to delete blog post');
+}
+
+export function getBlogSettings() {
+  return requestBlogStudio('/settings', {}, 'Failed to load blog auto-pilot settings');
+}
+
+export function updateBlogSettings(payload) {
+  return requestBlogStudio('/settings', { method: 'PUT', body: JSON.stringify(payload) }, 'Failed to save blog auto-pilot settings');
+}
+
+export function runBlogAutoPilotNow() {
+  return requestBlogStudio('/autopilot/run-now', { method: 'POST' }, 'Failed to trigger Auto-Pilot blog creation');
+}
+
+export async function listPublicBlogs(brand = '') {
+  const q = brand ? `?brand=${encodeURIComponent(brand)}` : '';
+  const res = await fetch(`${BACKEND_URL}/api/public/blogs${q}`, { headers: { Accept: 'application/json' } });
+  if (!res.ok) throw new Error('Failed to load public blogs');
+  return res.json();
+}
+
+export function listTenantPublishedBlogs() {
+  return requestBlogStudio('/published', {}, 'Failed to load published website blogs');
+}
+
+export async function getMailSettings() {
+  const res = await fetch(`${BACKEND_URL}/api/marketing/campaigns/mail-settings`, {
+    headers: getAuthHeaders({ Accept: 'application/json' }),
+  });
+  if (!res.ok) throw new Error(await parseErrorResponse(res, 'Failed to load mail settings'));
+  return res.json();
+}
+
+export async function updateMailSettings(payload) {
+  const res = await fetch(`${BACKEND_URL}/api/marketing/campaigns/mail-settings`, {
+    method: 'PUT',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json', Accept: 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseErrorResponse(res, 'Failed to save mail settings'));
+  return res.json();
+}
+
+export async function testMailSettings(to) {
+  const res = await fetch(`${BACKEND_URL}/api/marketing/campaigns/mail-settings/test`, {
+    method: 'POST',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json', Accept: 'application/json' }),
+    body: JSON.stringify({ to }),
+  });
+  if (!res.ok) throw new Error(await parseErrorResponse(res, 'Test email failed'));
+  return res.json();
+}
+
+export async function updateChatbotSettings(payload) {
+  const res = await fetch(`${BACKEND_URL}/api/marketing/chatbot-monitoring/settings`, {
+    method: 'PUT',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json', Accept: 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseErrorResponse(res, 'Failed to update chatbot settings'));
+  return res.json();
+}
+
+export async function getPublicBlogBySlug(slug) {
+  const res = await fetch(`${BACKEND_URL}/api/public/blogs/${encodeURIComponent(slug)}`, { headers: { Accept: 'application/json' } });
+  if (!res.ok) throw new Error('Published blog article not found');
+  return res.json();
+}
+
+/**
+ * Copy text reliably over both HTTP (VPS IP) and HTTPS using synchronous execCommand fallback.
+ */
+export async function copyTextToClipboard(text) {
+  if (!text) return false;
+  let copied = false;
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    ta.style.left = '-9999px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    copied = document.execCommand('copy');
+    document.body.removeChild(ta);
+  } catch {}
+  if (copied) return true;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+
 
 
 

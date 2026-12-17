@@ -17,12 +17,12 @@ import {
 } from '../../services/apiClient';
 
 const PIPELINE_STEPS = [
-  { n: '01', title: 'Intake Gateway', desc: 'Email · REST API · Kafka Topic · Direct Upload' },
-  { n: '02', title: 'Apache Tika + PDFBox', desc: 'Raw text, OCR parsing, table extraction' },
-  { n: '03', title: 'Spring AI LLM Extractor', desc: 'Typed JSON schema with confidence scores' },
-  { n: '04', title: 'Drools Rule Engine', desc: 'Threshold checks, format validation, duplicate detection' },
-  { n: '05', title: 'Camunda 8 BPMN Engine', desc: 'Auto-approve or route to Exception Queue' },
-  { n: '06', title: 'Audit Event Stream', desc: 'Immutable Kafka log + OpenTelemetry traces' },
+  { n: '01', title: 'Intake Gateway', desc: 'Email · Automated Streams · Direct Upload' },
+  { n: '02', title: 'Document Parser', desc: 'Raw text, OCR parsing, table extraction' },
+  { n: '03', title: 'AI Field Extractor', desc: 'Structured data with confidence scores' },
+  { n: '04', title: 'Validation Engine', desc: 'Threshold checks, format rules, duplicate detection' },
+  { n: '05', title: 'Workflow Router', desc: 'Auto-approve or route to Exception Queue' },
+  { n: '06', title: 'Audit Event Stream', desc: 'Immutable activity log & compliance trace' },
 ];
 
 const DOCUMENT_TYPES = [
@@ -317,11 +317,11 @@ export const DocumentIntakePage = () => {
       {/* Page Header */}
       <div className="page-header">
         <div className="page-title-block">
-          <div className="page-tag">Operations · Document Intake [OPS-1]</div>
+          <div className="page-tag">Operations · Document Intake</div>
           <h2>Intelligent Document Ingestion Pipeline</h2>
           <p>
-            High-volume enterprise documents (invoices, contracts, freight bills) are ingested from multiple sources, 
-            parsed via Apache Tika, structured via Spring AI, and validated through a Drools rule gateway before autonomous settlement.
+            Enterprise documents (invoices, contracts, freight bills) are ingested across channels,
+            parsed automatically, and validated against business rules before autonomous settlement.
           </p>
         </div>
 
@@ -349,7 +349,7 @@ export const DocumentIntakePage = () => {
       <div className="card" style={{ marginBottom: 22 }}>
         <div className="card-header">
           <div className="card-title">Automation Pipeline Architecture</div>
-          <span className="badge">Spring AI + Apache Tika + Camunda 8</span>
+          <span className="badge">Automated AI Pipeline</span>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 10 }}>
           {PIPELINE_STEPS.map((step, i) => (

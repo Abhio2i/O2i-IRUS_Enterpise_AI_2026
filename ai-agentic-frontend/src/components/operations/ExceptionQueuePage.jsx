@@ -47,7 +47,7 @@ export const ExceptionQueuePage = () => {
       {/* Page header */}
       <div className="page-header">
         <div className="page-title-block">
-          <div className="page-tag">Operations · Exception Queue [OPS-2]</div>
+          <div className="page-tag">Operations · Exception Queue</div>
           <h2>Human-in-the-Loop Review Queue</h2>
           <p>Documents that failed autonomous validation rules are routed here for human operator review, field correction, and approval or rejection.</p>
         </div>
@@ -152,7 +152,7 @@ export const ExceptionQueuePage = () => {
 
               {/* Field table */}
               <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px', color: 'var(--text-muted)', marginBottom: 10, display: 'flex', justifyContent: 'space-between' }}>
-                <span>Extracted Fields — Spring AI / Apache Tika</span>
+                <span>Extracted Fields — AI Document Parser</span>
                 <span className="mono">Confidence Threshold: 90%</span>
               </div>
 

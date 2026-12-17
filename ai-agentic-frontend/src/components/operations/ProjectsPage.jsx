@@ -112,7 +112,7 @@ export const ProjectsPage = () => {
       {/* Page Header */}
       <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16 }}>
         <div className="page-title-block">
-          <div className="page-tag">Operations · Portfolio & Delivery [OPS-PRJ]</div>
+          <div className="page-tag">Operations · Portfolio & Delivery</div>
           <h2>Projects Management</h2>
           <p>Strategic portfolio tracking, delivery timelines, milestone velocity, and budget utilization across operations initiatives.</p>
         </div>
@@ -579,7 +579,7 @@ export const ProjectsPage = () => {
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g. Kafka, Kubernetes, Spring Cloud"
+                  placeholder="e.g. Automation, Cloud, Security"
                   value={newProject.tags}
                   onChange={(e) => setNewProject({ ...newProject, tags: e.target.value })}
                   className="input"

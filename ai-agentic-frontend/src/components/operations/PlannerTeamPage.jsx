@@ -93,7 +93,7 @@ export const PlannerTeamPage = () => {
       {/* Page Header */}
       <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16 }}>
         <div className="page-title-block">
-          <div className="page-tag">Operations · Planner & Team Management [OPS-PLAN]</div>
+          <div className="page-tag">Operations · Planner & Team Management</div>
           <h2>Planner & Team Capacity</h2>
           <p>Sprint capacity allocation, team member workload balancing, task assignment, and deliverable scheduling.</p>
         </div>

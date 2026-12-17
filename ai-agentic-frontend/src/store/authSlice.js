@@ -34,6 +34,9 @@ const authSlice = createSlice({
         ...action.payload,
       };
       state.tenantId = action.payload.tenantId || state.tenantId;
+      if (state.user && action.payload.tenantId) {
+        state.user.tenantId = action.payload.tenantId;
+      }
       state.status = 'succeeded';
       state.error = null;
       try {

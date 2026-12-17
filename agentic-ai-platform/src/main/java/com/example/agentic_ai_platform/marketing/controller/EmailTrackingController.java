@@ -142,6 +142,11 @@ public class EmailTrackingController {
     @GetMapping("/api/marketing/replies")
     public ResponseEntity<Map<String, Object>> listReplies(JwtAuthenticationToken auth) {
         UUID tenantId = tenantId(auth);
+        try {
+            replySyncService.syncRepliesIfStale(tenantId, 20);
+        } catch (Exception e) {
+            log.warn("Auto-sync before listing replies failed: {}", e.getMessage());
+        }
         List<MarketingCampaignReply> replies = replyRepository.findAllByTenantIdOrderByReceivedAtDesc(tenantId);
         long unreadCount = replyRepository.countByTenantIdAndIsReadFalse(tenantId);
 

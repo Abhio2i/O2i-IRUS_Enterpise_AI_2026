@@ -22,9 +22,9 @@ export const Header = () => {
       <div className="header-center-info">
         <div className="system-status-indicator">
           <span className="pulse-dot"></span>
-          <span>CLUSTER: SPRING-BOOT-PROD</span>
+          <span>SYSTEM ONLINE</span>
           <span style={{ color: 'var(--text-muted)' }}>|</span>
-          <span style={{ color: 'var(--text-secondary)' }}>PGVECTOR READY</span>
+          <span style={{ color: 'var(--text-secondary)' }}>AI ENGINE READY</span>
         </div>
       </div>
 

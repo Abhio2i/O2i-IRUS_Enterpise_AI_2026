@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "name": "O2i LinkedIn Auto-Sender & Reply Sync",
+  "version": "1.0.8",
+  "description": "Automatically dispatches AI LinkedIn DMs, auto-posts blogs on LinkedIn & Reddit, and syncs inbox replies back to Lead Management.",
+  "permissions": [
+    "storage",
+    "tabs",
+    "alarms",
+    "scripting"
+  ],
+  "host_permissions": [
+    "*://*.linkedin.com/*",
+    "*://*.reddit.com/*",
+    "http://86.48.20.60/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://86.48.20.60/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*",
+        "https://*/*"
+      ],
+      "js": [
+        "website-bridge.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "O2i LinkedIn Auto-Sender"
+  }
+}

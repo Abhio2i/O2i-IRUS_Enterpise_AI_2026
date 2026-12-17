@@ -88,7 +88,7 @@ export const PoliciesPage = () => {
       {/* Page Header */}
       <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16 }}>
         <div className="page-title-block">
-          <div className="page-tag">Leadership & Strategy · Governance & Charters [STRAT-POL]</div>
+          <div className="page-tag">Leadership & Strategy · Governance & Charters</div>
           <h2>Corporate Policies & Leadership Charters</h2>
           <p>Executive governance frameworks, AI autonomy limits, ESG mandates, capital allocation policies, and compliance standards.</p>
         </div>
