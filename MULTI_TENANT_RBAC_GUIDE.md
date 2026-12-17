@@ -7,9 +7,9 @@
 | **O2i Master (Super Admin)** | `o2i-master` | `admin@o2i.tech` *(plus existing Master accounts)* | `Admin@2026!` | `SUPER_ADMIN` | All 6 Pillars + Client Switcher + Client Logins Manager |
 | **Remax (Real Estate)** | `remax` | `remax@o2i.tech` | `Remax@2026!` | `MARKETING_CLIENT` | **Marketing Only** |
 | **Gold Jewellery** | `gold-jewellery` | `gold@o2i.tech` | `Gold@2026!` | `MARKETING_CLIENT` | **Marketing Only** |
-| **O2i - K12 AR VR (Kalpana)** | `k12-ar-vr` | `kalpana@o2i.tech` | `Kalpana@2026!` | `MARKETING_CLIENT` | **Marketing Only** |
-| **Spreading Smiles (Dr Swati)** | `spreading-smiles` | `swati@o2i.tech` | `Swati@2026!` | `MARKETING_CLIENT` | **Marketing Only** |
-| **O2i - Defense - Health Care (Abhinav)** | `defense-healthcare` | `abhinav@o2i.tech` | `Abhinav@2026!` | `MARKETING_CLIENT` | **Marketing Only** |
+| **O2i - K12 AR VR** | `k12-ar-vr` | `k12arvr@o2i.tech` | `K12ArVr@2026!` | `MARKETING_CLIENT` | **Marketing Only** |
+| **Spreading Smiles** | `spreading-smiles` | `spreadingsmiles@o2i.tech` | `Smiles@2026!` | `MARKETING_CLIENT` | **Marketing Only** |
+| **O2i - Defense - Health Care** | `defense-healthcare` | `defensehealth@o2i.tech` | `Defense@2026!` | `MARKETING_CLIENT` | **Marketing Only** |
 
 > **Important:** Immediately after first deploy, sign in as **Super Admin** → click **Clients** in the top bar → reset any starter passwords as needed.
 

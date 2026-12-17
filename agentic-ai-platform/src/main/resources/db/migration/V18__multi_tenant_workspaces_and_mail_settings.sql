@@ -18,9 +18,9 @@ UPDATE iam_users
 INSERT IGNORE INTO dms_tenants (id, name, slug, brand_subtitle) VALUES
     (UUID_TO_BIN('22222222-2222-2222-2222-222222222201'), 'Remax (Real Estate)', 'remax', 'Real Estate Marketing'),
     (UUID_TO_BIN('22222222-2222-2222-2222-222222222202'), 'Gold Jewellery', 'gold-jewellery', 'Luxury Jewellery Marketing'),
-    (UUID_TO_BIN('22222222-2222-2222-2222-222222222203'), 'O2i - K12 AR VR (Kalpana)', 'k12-ar-vr', 'K12 AR/VR Education'),
-    (UUID_TO_BIN('22222222-2222-2222-2222-222222222204'), 'Spreading Smiles (Dr Swati)', 'spreading-smiles', 'Dental & Healthcare Care'),
-    (UUID_TO_BIN('22222222-2222-2222-2222-222222222205'), 'O2i - Defense - Health Care (Abhinav)', 'defense-healthcare', 'Defense & Healthcare AI');
+    (UUID_TO_BIN('22222222-2222-2222-2222-222222222203'), 'O2i - K12 AR VR', 'k12-ar-vr', 'K12 AR/VR Education'),
+    (UUID_TO_BIN('22222222-2222-2222-2222-222222222204'), 'Spreading Smiles', 'spreading-smiles', 'Dental & Healthcare Care'),
+    (UUID_TO_BIN('22222222-2222-2222-2222-222222222205'), 'O2i - Defense - Health Care', 'defense-healthcare', 'Defense & Healthcare AI');
 
 -- Per-tenant SMTP, IMAP, and Chatbot monitoring integration table
 CREATE TABLE mkt_tenant_mail_settings (

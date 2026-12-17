@@ -21,15 +21,15 @@ import org.springframework.transaction.annotation.Transactional;
 public class WorkspaceSeeder implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(WorkspaceSeeder.class);
 
-    private record SeedUser(UUID tenantId, String email, String displayName, String starterPassword, String role) {}
+    private record SeedUser(UUID tenantId, String cleanTenantName, String email, String displayName, String starterPassword, String role) {}
 
     private static final List<SeedUser> STARTER_ACCOUNTS = List.of(
-            new SeedUser(UUID.fromString("11111111-1111-1111-1111-111111111111"), "admin@o2i.tech", "O2i Super Admin", "Admin@2026!", "SUPER_ADMIN"),
-            new SeedUser(UUID.fromString("22222222-2222-2222-2222-222222222201"), "remax@o2i.tech", "Remax (Real Estate)", "Remax@2026!", "MARKETING_CLIENT"),
-            new SeedUser(UUID.fromString("22222222-2222-2222-2222-222222222202"), "gold@o2i.tech", "Gold Jewellery", "Gold@2026!", "MARKETING_CLIENT"),
-            new SeedUser(UUID.fromString("22222222-2222-2222-2222-222222222203"), "kalpana@o2i.tech", "Kalpana (K12 AR VR)", "Kalpana@2026!", "MARKETING_CLIENT"),
-            new SeedUser(UUID.fromString("22222222-2222-2222-2222-222222222204"), "swati@o2i.tech", "Dr Swati (Spreading Smiles)", "Swati@2026!", "MARKETING_CLIENT"),
-            new SeedUser(UUID.fromString("22222222-2222-2222-2222-222222222205"), "abhinav@o2i.tech", "Abhinav (Defense & Health Care)", "Abhinav@2026!", "MARKETING_CLIENT")
+            new SeedUser(UUID.fromString("11111111-1111-1111-1111-111111111111"), "O2i Master", "admin@o2i.tech", "O2i Super Admin", "Admin@2026!", "SUPER_ADMIN"),
+            new SeedUser(UUID.fromString("22222222-2222-2222-2222-222222222201"), "Remax (Real Estate)", "remax@o2i.tech", "Remax (Real Estate)", "Remax@2026!", "MARKETING_CLIENT"),
+            new SeedUser(UUID.fromString("22222222-2222-2222-2222-222222222202"), "Gold Jewellery", "gold@o2i.tech", "Gold Jewellery", "Gold@2026!", "MARKETING_CLIENT"),
+            new SeedUser(UUID.fromString("22222222-2222-2222-2222-222222222203"), "O2i - K12 AR VR", "k12arvr@o2i.tech", "O2i - K12 AR VR", "K12ArVr@2026!", "MARKETING_CLIENT"),
+            new SeedUser(UUID.fromString("22222222-2222-2222-2222-222222222204"), "Spreading Smiles", "spreadingsmiles@o2i.tech", "Spreading Smiles", "Smiles@2026!", "MARKETING_CLIENT"),
+            new SeedUser(UUID.fromString("22222222-2222-2222-2222-222222222205"), "O2i - Defense - Health Care", "defensehealth@o2i.tech", "O2i - Defense - Health Care", "Defense@2026!", "MARKETING_CLIENT")
     );
 
     private final TenantRepository tenants;
@@ -46,7 +46,13 @@ public class WorkspaceSeeder implements ApplicationRunner {
     @Transactional
     public void run(ApplicationArguments args) {
         for (SeedUser s : STARTER_ACCOUNTS) {
-            if (!tenants.existsById(s.tenantId())) continue;
+            var tenantOpt = tenants.findById(s.tenantId());
+            if (tenantOpt.isEmpty()) continue;
+            var t = tenantOpt.get();
+            if (!s.cleanTenantName().equals(t.getName())) {
+                t.setName(s.cleanTenantName());
+                tenants.save(t);
+            }
             if (!users.existsByTenantIdAndEmail(s.tenantId(), s.email())) {
                 users.save(new PlatformUser(
                         UUID.randomUUID(),
