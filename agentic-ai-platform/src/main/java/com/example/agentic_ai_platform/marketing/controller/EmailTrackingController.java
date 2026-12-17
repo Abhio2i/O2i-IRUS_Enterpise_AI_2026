@@ -1,10 +1,12 @@
 package com.example.agentic_ai_platform.marketing.controller;
 
+import com.example.agentic_ai_platform.marketing.entity.MarketingCampaign;
 import com.example.agentic_ai_platform.marketing.entity.MarketingCampaignEvent;
 import com.example.agentic_ai_platform.marketing.entity.MarketingCampaignReply;
 import com.example.agentic_ai_platform.marketing.entity.MarketingContact;
 import com.example.agentic_ai_platform.marketing.repository.MarketingCampaignEventRepository;
 import com.example.agentic_ai_platform.marketing.repository.MarketingCampaignReplyRepository;
+import com.example.agentic_ai_platform.marketing.repository.MarketingCampaignRepository;
 import com.example.agentic_ai_platform.marketing.repository.MarketingContactRepository;
 import com.example.agentic_ai_platform.marketing.service.EmailReplySyncService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -42,17 +44,28 @@ public class EmailTrackingController {
 
     private final MarketingCampaignEventRepository eventRepository;
     private final MarketingCampaignReplyRepository replyRepository;
+    private final MarketingCampaignRepository campaignRepository;
     private final EmailReplySyncService replySyncService;
     private final MarketingContactRepository contactRepository;
 
     public EmailTrackingController(MarketingCampaignEventRepository eventRepository,
                                    MarketingCampaignReplyRepository replyRepository,
+                                   MarketingCampaignRepository campaignRepository,
                                    EmailReplySyncService replySyncService,
                                    MarketingContactRepository contactRepository) {
         this.eventRepository = eventRepository;
         this.replyRepository = replyRepository;
+        this.campaignRepository = campaignRepository;
         this.replySyncService = replySyncService;
         this.contactRepository = contactRepository;
+    }
+
+    private UUID resolveCampaignTenant(UUID campaignId) {
+        if (campaignId != null) {
+            UUID found = campaignRepository.findById(campaignId).map(MarketingCampaign::getTenantId).orElse(null);
+            if (found != null) return found;
+        }
+        return UUID.fromString("11111111-1111-1111-1111-111111111111");
     }
 
     /**
@@ -74,8 +87,7 @@ public class EmailTrackingController {
             String ip = extractClientIp(request);
             String userAgent = request.getHeader("User-Agent");
 
-            // Default local tenant ID if not resolved from context
-            UUID tenantId = UUID.fromString("11111111-1111-1111-1111-111111111111");
+            UUID tenantId = resolveCampaignTenant(cId);
 
             MarketingCampaignEvent event = new MarketingCampaignEvent(
                     UUID.randomUUID(), tenantId, cId, email, "OPEN", null, ip, userAgent
@@ -115,7 +127,7 @@ public class EmailTrackingController {
 
             String ip = extractClientIp(request);
             String userAgent = request.getHeader("User-Agent");
-            UUID tenantId = UUID.fromString("11111111-1111-1111-1111-111111111111");
+            UUID tenantId = resolveCampaignTenant(cId);
 
             MarketingCampaignEvent event = new MarketingCampaignEvent(
                     UUID.randomUUID(), tenantId, cId, email, "CLICK", targetUrl, ip, userAgent

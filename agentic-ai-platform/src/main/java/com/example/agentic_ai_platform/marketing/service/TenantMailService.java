@@ -27,6 +27,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class TenantMailService {
 
+    public static final UUID DEFENSE_HEALTHCARE_TENANT_ID = UUID.fromString("22222222-2222-2222-2222-222222222205");
+
     public record ResolvedMailContext(
             JavaMailSender sender,
             boolean smtpConfigured,
@@ -199,7 +201,10 @@ public class TenantMailService {
                 return new ResolvedImapContext(cfg.isImapEnabled(), true, host, port, user, pass, defaultImapFolder);
             }
         }
-        boolean ok = defaultImapEnabled && hasText(defaultImapHost) && hasText(defaultImapUsername) && hasText(defaultImapPassword);
+        // Only O2i - Defense - Health Care inherits the legacy .env IMAP inbox unless another workspace adds its own IMAP in UI Env
+        boolean isDefenseHealthcare = DEFENSE_HEALTHCARE_TENANT_ID.equals(tenantId);
+        boolean ok = isDefenseHealthcare && defaultImapEnabled
+                && hasText(defaultImapHost) && hasText(defaultImapUsername) && hasText(defaultImapPassword);
         return new ResolvedImapContext(ok, false, defaultImapHost, defaultImapPort, defaultImapUsername, defaultImapPassword, defaultImapFolder);
     }
 
