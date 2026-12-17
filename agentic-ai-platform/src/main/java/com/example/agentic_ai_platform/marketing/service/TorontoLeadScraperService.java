@@ -148,6 +148,11 @@ public class TorontoLeadScraperService {
         boolean autoSave = overrides != null && overrides.get("autoSaveToCrm") != null
                 ? Boolean.parseBoolean(overrides.get("autoSaveToCrm").toString())
                 : cfg.isAutoSaveToCrm();
+        boolean clearExisting = overrides != null && Boolean.parseBoolean(String.valueOf(overrides.get("clearExisting")));
+        if (clearExisting) {
+            scrapedRepo.deleteAllByTenantId(tenantId);
+            scrapedRepo.flush();
+        }
 
         Set<String> targetBhkSet = parseSet(bhkFilterRaw);
         List<RawCandidate> rawCandidates = new ArrayList<>();
@@ -407,8 +412,8 @@ public class TorontoLeadScraperService {
                 : "(\"looking for\" OR \"searching for\" OR \"need\" OR \"rent\" OR \"looking to buy\")";
 
         List<String> queries = List.of(
-                intentVerb + " " + bhkQ + " " + cityNeedle + " (condo OR apartment OR house) (site:reddit.com OR site:kijiji.ca)",
-                intentVerb + " " + bhkQ + " " + cityNeedle + " (condo OR apartment OR rental) (site:facebook.com/groups OR site:facebook.com OR site:linkedin.com)"
+                intentVerb + " " + bhkQ + " " + cityNeedle + " (condo OR apartment OR house) (site:reddit.com/r/TorontoRenting OR site:reddit.com/r/torontorealestate OR site:reddit.com/r/TorontoHousing OR site:kijiji.ca/v-)",
+                intentVerb + " " + bhkQ + " " + cityNeedle + " (condo OR apartment OR housing) site:facebook.com/groups/*/posts"
         );
 
         for (String q : queries) {
@@ -432,29 +437,77 @@ public class TorontoLeadScraperService {
                     String link = item.path("link").asText("").trim();
                     String title = item.path("title").asText("").trim();
                     String snippet = item.path("snippet").asText("").trim();
-                    if (link.isBlank() || title.isBlank() || looksLikeListingOrAgentAd(title + " " + snippet)) {
+                    if (link.isBlank() || title.isBlank() || isJunkDirectoryUrl(link) || looksLikeListingOrAgentAd(title + " " + snippet)) {
                         continue;
                     }
-                    String platform = detectPlatformLabel(link);
-                    String author = extractWebAuthorName(link, title);
-                    String profileUrl = extractSocialProfileUrl(link);
-                    String key = "web:" + Integer.toHexString(link.hashCode());
-                    out.add(new RawCandidate(
-                            key,
-                            platform,
-                            link,
-                            author,
-                            profileUrl,
-                            title,
-                            snippet,
-                            Instant.now()
-                    ));
+                    RawCandidate candidate = enrichSerpCandidate(link, title, snippet);
+                    out.add(candidate);
                 }
             } catch (Exception e) {
                 log.warn("SerpAPI real-estate scan skipped: {}", e.getMessage());
             }
         }
         return out;
+    }
+
+    private RawCandidate enrichSerpCandidate(String link, String title, String snippet) {
+        String platform = detectPlatformLabel(link);
+        String author = extractWebAuthorName(link, title);
+        String profileUrl = extractSocialProfileUrl(link);
+        String fullTitle = title;
+        String fullText = snippet;
+        String key = "web:" + Integer.toHexString(link.hashCode());
+
+        // For Reddit links from SerpAPI, pull the actual post JSON to get exact u/username & full selftext!
+        if (link.toLowerCase(Locale.ROOT).contains("reddit.com/r/") && link.toLowerCase(Locale.ROOT).contains("/comments/")) {
+            try {
+                String cleanLink = link.split("\\?")[0].replaceAll("/+$", "");
+                HttpRequest req = HttpRequest.newBuilder(URI.create(cleanLink + ".json?limit=1"))
+                        .timeout(Duration.ofSeconds(8))
+                        .header("User-Agent", "Mozilla/5.0 (compatible; O2iRealEstateFinder/1.0)")
+                        .header("Accept", "application/json")
+                        .GET()
+                        .build();
+                HttpResponse<String> r = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+                if (r.statusCode() == 200) {
+                    JsonNode root = objectMapper.readTree(r.body());
+                    JsonNode postData = root.isArray() && !root.isEmpty()
+                            ? root.path(0).path("data").path("children").path(0).path("data")
+                            : null;
+                    if (postData != null && !postData.isMissingNode()) {
+                        String postId = postData.path("id").asText("");
+                        String rAuthor = postData.path("author").asText("").trim();
+                        String rSub = postData.path("subreddit").asText("").trim();
+                        String rTitle = postData.path("title").asText("").trim();
+                        String rBody = postData.path("selftext").asText("").trim();
+                        if (!postId.isBlank()) key = "reddit:" + postId;
+                        if (!rSub.isBlank()) platform = "Reddit r/" + rSub;
+                        if (!rAuthor.isBlank() && !"[deleted]".equalsIgnoreCase(rAuthor)) {
+                            author = "u/" + rAuthor;
+                            profileUrl = "https://www.reddit.com/user/" + rAuthor;
+                        }
+                        if (!rTitle.isBlank()) fullTitle = rTitle;
+                        if (!rBody.isBlank()) fullText = rBody;
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+
+        return new RawCandidate(key, platform, link, author, profileUrl, fullTitle, fullText, Instant.now());
+    }
+
+    private static boolean isJunkDirectoryUrl(String link) {
+        String l = safe(link).toLowerCase(Locale.ROOT);
+        if (l.contains("zillow.com") || l.contains("rentals.ca") || l.contains("realtor.ca") || l.contains("rentfaster.ca") || l.contains("condos.ca")) {
+            return true;
+        }
+        if (l.contains("kijiji.ca/b-")) {
+            return true;
+        }
+        if (l.contains("facebook.com/groups/") && !l.contains("/posts/") && !l.contains("/permalink/")) {
+            return true;
+        }
+        return false;
     }
 
     @Transactional
@@ -620,18 +673,21 @@ public class TorontoLeadScraperService {
             Matcher m = Pattern.compile("reddit\\.com/user/([^/?#]+)", Pattern.CASE_INSENSITIVE).matcher(link);
             if (m.find()) return "u/" + m.group(1);
         }
-        if (lower.contains("facebook.com") && title != null && title.contains("| Facebook")) {
-            String left = title.substring(0, title.indexOf("| Facebook")).trim();
-            int dash = left.lastIndexOf(" - ");
-            if (dash > 0 && left.length() - dash < 42) {
-                return left.substring(dash + 3).trim();
+        if (lower.contains("facebook.com")) {
+            if (title != null && title.contains("| Facebook")) {
+                String left = title.substring(0, title.indexOf("| Facebook")).trim();
+                int dash = left.lastIndexOf(" - ");
+                if (dash > 0 && left.length() - dash < 42) {
+                    return left.substring(dash + 3).trim();
+                }
             }
+            return "Facebook Post Author";
         }
         if (lower.contains("linkedin.com") && title != null && title.contains(" - ")) {
             String first = title.substring(0, title.indexOf(" - ")).trim();
             if (first.length() > 2 && first.length() < 45) return first;
         }
-        return extractWebAuthorOrHost(link);
+        return "Toronto Home Seeker";
     }
 
     private static String extractSocialProfileUrl(String link) {

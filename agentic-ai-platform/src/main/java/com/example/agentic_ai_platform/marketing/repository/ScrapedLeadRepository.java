@@ -11,4 +11,5 @@ public interface ScrapedLeadRepository extends JpaRepository<ScrapedLead, UUID> 
     Optional<ScrapedLead> findByIdAndTenantId(UUID id, UUID tenantId);
     boolean existsByTenantIdAndExternalKey(UUID tenantId, String externalKey);
     long countByTenantId(UUID tenantId);
+    void deleteAllByTenantId(UUID tenantId);
 }

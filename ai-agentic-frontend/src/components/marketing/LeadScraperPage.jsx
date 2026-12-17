@@ -191,7 +191,7 @@ export const LeadScraperPage = () => {
     }
   };
 
-  const handleScanNow = async () => {
+  const handleScanNow = async (clearExisting = false) => {
     setScanning(true);
     try {
       const res = await scanLeadScraperNow({
@@ -200,6 +200,7 @@ export const LeadScraperPage = () => {
         intentType,
         subreddits: subreddits.trim(),
         autoSaveToCrm,
+        clearExisting,
       });
       await loadAll();
       showMsg(res?.summary || 'Toronto lead scan completed.');
@@ -312,11 +313,14 @@ export const LeadScraperPage = () => {
           <button type="button" className="btn btn-ghost btn-sm" onClick={handleSaveAll} disabled={syncingAll}>
             <UserPlus size={13} /> {syncingAll ? 'Syncing...' : 'Sync All to Leads'}
           </button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleScanNow(true)} disabled={scanning} title="Clear old leads & re-fetch fresh enriched leads">
+            <RefreshCw size={13} /> Clear &amp; Fresh Scan
+          </button>
           <button
             type="button"
             className="btn btn-solid btn-sm"
             style={{ background: 'linear-gradient(135deg, #2563eb, #7c3aed)', color: '#fff', border: 'none' }}
-            onClick={handleScanNow}
+            onClick={() => handleScanNow(false)}
             disabled={scanning}
           >
             {scanning ? <Loader2 size={13} className="spin" /> : <Radar size={13} />}
