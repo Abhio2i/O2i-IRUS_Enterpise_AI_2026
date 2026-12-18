@@ -3416,6 +3416,13 @@ export function publishBlogPost(postId, payload = {}) {
   return requestBlogStudio(`/posts/${encodeURIComponent(postId)}/publish`, { method: 'POST', body: JSON.stringify(payload) }, 'Failed to publish blog post');
 }
 
+export function regenerateBlogImage(postId, prompt = null) {
+  return requestBlogStudio(`/posts/${encodeURIComponent(postId)}/regenerate-image`, {
+    method: 'POST',
+    body: JSON.stringify(prompt ? { prompt } : {}),
+  }, 'Failed to regenerate blog image');
+}
+
 export function queueBlogSocialPost(postId, payload = {}) {
   return requestBlogStudio(`/posts/${encodeURIComponent(postId)}/queue-social`, { method: 'POST', body: JSON.stringify(payload) }, 'Failed to queue blog auto-post');
 }

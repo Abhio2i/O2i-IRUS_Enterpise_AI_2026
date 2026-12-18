@@ -24,6 +24,12 @@ const parseTags = (raw) => {
   return raw.split(',').map((t) => t.trim()).filter(Boolean);
 };
 
+const resolveBlogCoverSrc = (post) => {
+  if (!post?.coverImageUrl || !post?.slug) return '';
+  const v = post.updatedAt ? `?v=${encodeURIComponent(post.updatedAt)}` : '';
+  return `${BACKEND_URL}/api/public/blogs/${encodeURIComponent(post.slug)}/cover${v}`;
+};
+
 export const BlogsPortalPage = () => {
   const dispatch = useDispatch();
   const authUser = useSelector((s) => s.auth.user);
@@ -201,11 +207,20 @@ export const BlogsPortalPage = () => {
               Loading full article...
             </div>
           ) : (
-            <div
-              className="blog-article-prose"
-              style={{ fontSize: 15.5, lineHeight: 1.82, color: 'var(--text-primary)' }}
-              dangerouslySetInnerHTML={{ __html: activeArticle.htmlContent }}
-            />
+            <>
+              {resolveBlogCoverSrc(activeArticle) && !(activeArticle.htmlContent || '').includes('/cover') && (
+                <img
+                  src={resolveBlogCoverSrc(activeArticle)}
+                  alt={activeArticle.title}
+                  style={{ width: '100%', maxHeight: 420, objectFit: 'cover', borderRadius: 14, marginBottom: 24, display: 'block' }}
+                />
+              )}
+              <div
+                className="blog-article-prose"
+                style={{ fontSize: 15.5, lineHeight: 1.82, color: 'var(--text-primary)' }}
+                dangerouslySetInnerHTML={{ __html: activeArticle.htmlContent }}
+              />
+            </>
           )}
 
           {articleTags.length > 0 && (
@@ -398,6 +413,13 @@ export const BlogsPortalPage = () => {
                 borderTop: '4px solid #2563eb', transition: 'transform 0.16s ease',
               }}
             >
+              {resolveBlogCoverSrc(featuredPost) && (
+                <img
+                  src={resolveBlogCoverSrc(featuredPost)}
+                  alt={featuredPost.title}
+                  style={{ width: '100%', maxHeight: 340, objectFit: 'cover', borderRadius: 12, marginBottom: 18, display: 'block', border: '1px solid var(--border-default)' }}
+                />
+              )}
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 12, fontSize: 12, color: 'var(--text-muted)' }}>
                 <span style={{
                   fontSize: 10.5, fontWeight: 800, padding: '3px 10px', borderRadius: 99,
@@ -455,6 +477,13 @@ export const BlogsPortalPage = () => {
                   }}
                 >
                   <div>
+                    {resolveBlogCoverSrc(p) && (
+                      <img
+                        src={resolveBlogCoverSrc(p)}
+                        alt={p.title}
+                        style={{ width: '100%', height: 170, objectFit: 'cover', borderRadius: 10, marginBottom: 12, display: 'block', border: '1px solid var(--border-default)' }}
+                      />
+                    )}
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 10 }}>
                       <span>{formatDate(p.publishedAt)}</span>
                       <span style={{

@@ -3,7 +3,7 @@ import { useSelector } from 'react-redux';
 import {
   Sparkles, Globe, Share2, Send, CheckCircle, AlertCircle, Loader2, Trash2,
   Copy, ExternalLink, RefreshCw, Zap, FileText, MessageCircle, CalendarClock,
-  Rss, Eye, Edit3, X, Plus, Download, Bot
+  Rss, Eye, Edit3, X, Plus, Download, Bot, Image
 } from 'lucide-react';
 import {
   BACKEND_URL,
@@ -12,6 +12,7 @@ import {
   generateBlogPost,
   updateBlogPost,
   publishBlogPost,
+  regenerateBlogImage,
   queueBlogSocialPost,
   deleteBlogPost,
   getBlogSettings,
@@ -31,6 +32,12 @@ const STATUS_BADGE = {
 const stripHtml = (html) => {
   if (!html) return '';
   return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+};
+
+const resolveBlogCoverSrc = (post) => {
+  if (!post?.coverImageUrl || !post?.slug) return '';
+  const v = post.updatedAt ? `?v=${encodeURIComponent(post.updatedAt)}` : '';
+  return `${BACKEND_URL}/api/public/blogs/${encodeURIComponent(post.slug)}/cover${v}`;
 };
 
 export const BlogStudioPage = () => {
@@ -60,6 +67,7 @@ export const BlogStudioPage = () => {
   const [editMode, setEditMode] = useState(false);
   const [draftEdit, setDraftEdit] = useState(null);
   const [savingPost, setSavingPost] = useState(false);
+  const [regenImgId, setRegenImgId] = useState('');
   const [socialTab, setSocialTab] = useState('ARTICLE'); // 'ARTICLE' | 'LINKEDIN' | 'REDDIT' | 'WHATSAPP'
 
   const [notice, setNotice] = useState('');
@@ -246,6 +254,24 @@ export const BlogStudioPage = () => {
       showMsg(err.message || 'Auto-create failed', true);
     } finally {
       setRunningAuto(false);
+    }
+  };
+
+  const handleRegenerateImage = async (post) => {
+    if (!post?.id) return;
+    setRegenImgId(post.id);
+    try {
+      const updated = await regenerateBlogImage(post.id);
+      setPosts(prev => prev.map(p => (p.id === updated.id ? updated : p)));
+      if (activePost?.id === updated.id) {
+        setActivePost(updated);
+        setDraftEdit(prev => prev ? { ...prev, htmlContent: updated.htmlContent || prev.htmlContent } : prev);
+      }
+      showMsg(`New cover image generated & embedded into "${updated.title}"!`);
+    } catch (err) {
+      showMsg(err.message || 'Could not regenerate image', true);
+    } finally {
+      setRegenImgId('');
     }
   };
 
@@ -577,6 +603,13 @@ export const BlogStudioPage = () => {
                   <h3 style={{ margin: '0 0 8px', fontSize: 15.5, fontWeight: 700, lineHeight: 1.35, color: 'var(--text-primary)' }}>
                     {p.title}
                   </h3>
+                  {resolveBlogCoverSrc(p) && (
+                    <img
+                      src={resolveBlogCoverSrc(p)}
+                      alt={p.title}
+                      style={{ width: '100%', height: 155, objectFit: 'cover', borderRadius: 10, marginBottom: 10, display: 'block', border: '1px solid var(--border-default)' }}
+                    />
+                  )}
                   <p style={{ margin: '0 0 12px', fontSize: 12.5, lineHeight: 1.55, color: 'var(--text-secondary)' }}>
                     {excerpt}{excerpt.length >= 145 ? '...' : ''}
                   </p>
@@ -686,9 +719,20 @@ export const BlogStudioPage = () => {
 
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 {socialTab === 'ARTICLE' && (
-                  <button className="btn btn-xs btn-ghost" onClick={() => setEditMode(!editMode)}>
-                    <Edit3 size={12} /> {editMode ? 'Preview' : 'Edit'}
-                  </button>
+                  <>
+                    <button
+                      className="btn btn-xs btn-ghost"
+                      onClick={() => handleRegenerateImage(activePost)}
+                      disabled={regenImgId === activePost.id}
+                      title="Generate a fresh cover image matching this blog"
+                    >
+                      {regenImgId === activePost.id ? <Loader2 size={12} className="spin" /> : <Image size={12} />}
+                      {regenImgId === activePost.id ? 'Generating...' : 'Regenerate Image'}
+                    </button>
+                    <button className="btn btn-xs btn-ghost" onClick={() => setEditMode(!editMode)}>
+                      <Edit3 size={12} /> {editMode ? 'Preview' : 'Edit'}
+                    </button>
+                  </>
                 )}
                 <button className="btn btn-xs btn-solid" style={{ background: '#2563eb', color: '#fff', border: 'none' }} onClick={handleSavePost} disabled={savingPost}>
                   {savingPost ? 'Saving...' : 'Save'}
@@ -744,6 +788,13 @@ export const BlogStudioPage = () => {
                       <p style={{ margin: '0 0 16px', fontSize: 13.5, color: 'var(--text-secondary)', fontStyle: 'italic' }}>
                         {draftEdit.metaDescription}
                       </p>
+                    )}
+                    {resolveBlogCoverSrc(activePost) && !(draftEdit.htmlContent || '').includes('/cover') && (
+                      <img
+                        src={resolveBlogCoverSrc(activePost)}
+                        alt={draftEdit.title}
+                        style={{ width: '100%', maxHeight: 360, objectFit: 'cover', borderRadius: 12, marginBottom: 18, display: 'block', border: '1px solid var(--border-default)' }}
+                      />
                     )}
                     <div style={{ fontSize: 14.5, lineHeight: 1.75 }} dangerouslySetInnerHTML={{ __html: draftEdit.htmlContent }} />
                   </div>

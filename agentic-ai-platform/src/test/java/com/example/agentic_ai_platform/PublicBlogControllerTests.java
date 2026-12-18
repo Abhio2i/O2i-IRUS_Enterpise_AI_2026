@@ -35,11 +35,16 @@ class PublicBlogControllerTests {
         );
         post.setMetaDescription("Practical overview of autonomous AI.");
         post.setTags("AI, Automation");
+        post.setCoverImageUrl("http://localhost:9095/api/public/blogs/enterprise-ai-guide/cover");
+        post.setCoverImageMime("image/svg+xml");
+        post.setCoverImageData("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".getBytes());
         post.setStatus("PUBLISHED");
         post.setPublishedAt(Instant.now());
 
         when(repo.findByStatusInOrderByPublishedAtDesc(List.of("PUBLISHED", "PARTIAL")))
                 .thenReturn(List.of(post));
+        when(repo.findBySlug("enterprise-ai-guide"))
+                .thenReturn(Optional.of(post));
         when(repo.findBySlugAndStatusIn("enterprise-ai-guide", List.of("PUBLISHED", "PARTIAL")))
                 .thenReturn(Optional.of(post));
 
@@ -48,11 +53,17 @@ class PublicBlogControllerTests {
         ResponseEntity<String> portalResp = controller.publicBlogPortal();
         assertEquals(200, portalResp.getStatusCode().value());
         assertTrue(portalResp.getBody().contains("Enterprise AI Workflows 100% Guide"));
+        assertTrue(portalResp.getBody().contains("/api/public/blogs/enterprise-ai-guide/cover"));
 
         ResponseEntity<String> postResp = controller.viewHtmlPage("enterprise-ai-guide");
         assertEquals(200, postResp.getStatusCode().value());
         assertTrue(postResp.getBody().contains("<h2>Intro</h2>"));
+        assertTrue(postResp.getBody().contains("og:image"));
         assertFalse(postResp.getBody().contains("<script>alert(1)</script>"));
         assertFalse(postResp.getBody().contains("onerror="));
+
+        ResponseEntity<byte[]> coverResp = controller.getCoverImage("enterprise-ai-guide");
+        assertEquals(200, coverResp.getStatusCode().value());
+        assertTrue(coverResp.getHeaders().getContentType().toString().contains("image/svg+xml"));
     }
 }

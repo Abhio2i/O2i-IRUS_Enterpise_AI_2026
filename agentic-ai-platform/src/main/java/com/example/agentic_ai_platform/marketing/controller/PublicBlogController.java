@@ -14,7 +14,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -94,6 +96,26 @@ public class PublicBlogController {
         return renderPortal(t);
     }
 
+    @GetMapping("/{slug}/cover")
+    public ResponseEntity<byte[]> getCoverImage(@PathVariable String slug) {
+        MarketingBlogPost p = postRepository.findBySlug(slug)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Cover image not found"));
+        byte[] data = p.getCoverImageData();
+        if (data == null || data.length == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Cover image not generated for this post");
+        }
+        MediaType mt = MediaType.IMAGE_PNG;
+        if (p.getCoverImageMime() != null && !p.getCoverImageMime().isBlank()) {
+            try {
+                mt = MediaType.parseMediaType(p.getCoverImageMime());
+            } catch (Exception ignored) {}
+        }
+        return ResponseEntity.ok()
+                .contentType(mt)
+                .cacheControl(CacheControl.maxAge(1, TimeUnit.HOURS).cachePublic())
+                .body(data);
+    }
+
     @GetMapping("/{slug}")
     public Map<String, Object> getBySlug(@PathVariable String slug) {
         MarketingBlogPost p = postRepository.findBySlugAndStatusIn(slug, PUBLIC_STATUSES)
@@ -161,8 +183,13 @@ public class PublicBlogController {
                 featuredTagsHtml.append("<span class=\"tag\">#").append(esc(t)).append("</span>");
             }
 
+            String featuredCoverHtml = (featured.getCoverImageUrl() != null && !featured.getCoverImageUrl().isBlank())
+                    ? "<img class=\"hero-cover\" src=\"/api/public/blogs/" + esc(featured.getSlug()) + "/cover\" alt=\"" + esc(featured.getTitle()) + "\" />"
+                    : "";
+
             heroHtml.append("""
                     <article class="hero-card blog-item" data-tags="%s" data-search="%s">
+                      %s
                       <div class="hero-meta">
                         <span class="featured-badge">Featured Article</span>
                         <span>%s</span>
@@ -178,7 +205,8 @@ public class PublicBlogController {
                     </article>
                     """.formatted(
                     esc(lowerTagsAttr(featured)),
-                    esc((featured.getTitle() + " " + featuredExcerpt + " " + safeStr(featured.getTags())).toLowerCase()),
+                    esc((featured.getTitle() + " " + excerptOf(featured, 240) + " " + safeStr(featured.getTags())).toLowerCase()),
+                    featuredCoverHtml,
                     esc(featuredDate),
                     featuredReadMin,
                     featuredUrl,
@@ -200,8 +228,13 @@ public class PublicBlogController {
                     cardTags.append("<span class=\"tag\">#").append(esc(tList.get(ti))).append("</span>");
                 }
 
+                String cardCoverHtml = (p.getCoverImageUrl() != null && !p.getCoverImageUrl().isBlank())
+                        ? "<img class=\"card-cover\" src=\"/api/public/blogs/" + esc(p.getSlug()) + "/cover\" alt=\"" + esc(p.getTitle()) + "\" />"
+                        : "";
+
                 cardsHtml.append("""
                         <article class="post-card blog-item" data-tags="%s" data-search="%s" onclick="window.location.href='%s'">
+                          %s
                           <div class="card-top">
                             <span class="card-date">%s</span>
                             <span class="read-pill">%d min read</span>
@@ -217,6 +250,7 @@ public class PublicBlogController {
                         esc(lowerTagsAttr(p)),
                         esc((p.getTitle() + " " + excerpt + " " + safeStr(p.getTags())).toLowerCase()),
                         url,
+                        cardCoverHtml,
                         esc(dateStr),
                         readMin,
                         url,
@@ -328,6 +362,8 @@ public class PublicBlogController {
                     }
                     .hero-card h2 { margin: 0 0 12px; font-size: clamp(22px, 3vw, 31px); line-height: 1.25; letter-spacing: -.02em; }
                     .hero-card h2 a:hover { color: var(--accent); }
+                    .hero-cover { width: 100%; max-height: 360px; object-fit: cover; border-radius: 12px; margin-bottom: 18px; display: block; border: 1px solid var(--border); }
+                    .card-cover { width: 100%; height: 175px; object-fit: cover; border-radius: 10px; margin-bottom: 14px; display: block; border: 1px solid var(--border); }
                     .hero-excerpt { margin: 0 0 20px; color: var(--muted); font-size: 15.5px; max-width: 860px; }
                     .hero-footer { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; }
                     .cta-btn {
@@ -515,6 +551,7 @@ public class PublicBlogController {
                   <meta name="viewport" content="width=device-width, initial-scale=1" />
                   <title>__PAGE_TITLE__ · O2i Insights</title>
                   <meta name="description" content="__META_DESC__" />
+                  __OG_IMAGE_META__
                   <style>
                     :root {
                       --bg: #ffffff;
@@ -605,7 +642,7 @@ public class PublicBlogController {
                       <span>·</span>
                       <span>__READ_MIN__ min read</span>
                     </div>
-                    <article>__ARTICLE_HTML__</article>
+                    <article>__ARTICLE_COVER____ARTICLE_HTML__</article>
                     <div class="tag-row">__TAG_ROW__</div>
                     __RELATED_HTML__
                   </main>
@@ -648,7 +685,18 @@ public class PublicBlogController {
                 .replace("__TAG_ROW__", tagPills.toString())
                 .replace("__RELATED_HTML__", relatedHtml.toString());
 
-        return ResponseEntity.ok().contentType(MediaType.TEXT_HTML).body(html);
+        String ogMeta = (p.getCoverImageUrl() != null && !p.getCoverImageUrl().isBlank())
+                ? "<meta property=\"og:image\" content=\"" + esc(p.getCoverImageUrl()) + "\" />"
+                : "";
+        String safeArticleBody = sanitizeArticleHtml(p.getHtmlContent());
+        String articleCover = (p.getCoverImageUrl() != null && !p.getCoverImageUrl().isBlank() && !safeArticleBody.contains("/cover"))
+                ? "<figure style=\"margin:0 0 26px;\"><img src=\"/api/public/blogs/" + esc(p.getSlug()) + "/cover\" alt=\"" + esc(p.getTitle())
+                  + "\" style=\"width:100%;max-height:440px;object-fit:cover;border-radius:14px;display:block;\" /></figure>"
+                : "";
+
+        return ResponseEntity.ok().contentType(MediaType.TEXT_HTML).body(html
+                .replace("__OG_IMAGE_META__", ogMeta)
+                .replace("__ARTICLE_COVER__", articleCover));
     }
 
     @GetMapping(value = "/rss.xml", produces = MediaType.APPLICATION_XML_VALUE)
@@ -671,11 +719,15 @@ public class PublicBlogController {
         StringBuilder items = new StringBuilder();
         for (MarketingBlogPost p : posts.stream().limit(25).toList()) {
             String link = publishingService.buildBuiltinPublicUrl(p.getSlug());
+            String enclosure = (p.getCoverImageUrl() != null && !p.getCoverImageUrl().isBlank())
+                    ? "<enclosure url=\"" + esc(p.getCoverImageUrl()) + "\" type=\"" + esc(p.getCoverImageMime() != null ? p.getCoverImageMime() : "image/png") + "\" length=\"0\" />"
+                    : "";
             items.append("<item>")
                     .append("<title>").append(esc(p.getTitle())).append("</title>")
                     .append("<link>").append(esc(link)).append("</link>")
                     .append("<guid>").append(esc(link)).append("</guid>")
                     .append("<description>").append(esc(p.getMetaDescription() != null ? p.getMetaDescription() : p.getTitle())).append("</description>")
+                    .append(enclosure)
                     .append("</item>");
         }
         String xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><rss version=\"2.0\"><channel>"
@@ -696,7 +748,9 @@ public class PublicBlogController {
         m.put("tags", p.getTags() != null ? p.getTags() : "");
         m.put("readMinutes", estimateReadMinutes(p.getHtmlContent()));
         m.put("publishedAt", p.getPublishedAt() != null ? p.getPublishedAt().toString() : "");
+        m.put("updatedAt", p.getUpdatedAt() != null ? p.getUpdatedAt().toString() : "");
         m.put("publicUrl", publishingService.buildBuiltinPublicUrl(p.getSlug()));
+        m.put("coverImageUrl", p.getCoverImageUrl() != null ? p.getCoverImageUrl() : "");
         return m;
     }
 

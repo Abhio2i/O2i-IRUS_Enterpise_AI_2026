@@ -166,6 +166,7 @@ public class BlogPublishingService {
             payload.put("tags", post.getTags());
             payload.put("htmlContent", post.getHtmlContent());
             payload.put("markdownContent", post.getMarkdownContent());
+            payload.put("coverImageUrl", post.getCoverImageUrl());
             payload.put("builtinUrl", builtinUrl);
             payload.put("publishedAt", Instant.now().toString());
 
