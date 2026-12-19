@@ -259,7 +259,7 @@ export const GoalsPage = () => {
 
       <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16 }}>
         <div className="page-title-block">
-          <div className="page-tag">{workspaceName || 'Workspace'} · Goals &amp; Live Targets</div>
+          <div className="page-tag">Marketing · {workspaceName || 'Workspace'} · Goals &amp; Live Targets</div>
           <h2>Goals &amp; Measurable Targets</h2>
           <p>Isolated workspace objectives with auto-synced CRM, Lead Scraper, and Blog progress metrics.</p>
         </div>

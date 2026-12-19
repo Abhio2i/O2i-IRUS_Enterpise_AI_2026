@@ -52,7 +52,7 @@ export const StrategyNav = ({ workspaceName = '' }) => {
           }}
         >
           <Compass size={15} />
-          <span>{isMarketingContext ? 'Growth Targets & Execution:' : 'Leadership & Strategy Suite:'}</span>
+          <span>{isMarketingContext ? 'Marketing · Goals & Action Plan:' : 'Leadership & Strategy Suite:'}</span>
         </div>
 
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>

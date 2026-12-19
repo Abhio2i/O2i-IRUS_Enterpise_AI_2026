@@ -191,7 +191,7 @@ export const ActionPlanPage = () => {
 
       <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16 }}>
         <div className="page-title-block">
-          <div className="page-tag">{workspaceName || 'Workspace'} · Tactical Execution</div>
+          <div className="page-tag">Marketing · {workspaceName || 'Workspace'} · Tactical Execution</div>
           <h2>Plan of Action</h2>
           <p>Workspace-isolated action plans, RACI owners, linked goals, checklists, and 1-click tool launch.</p>
         </div>

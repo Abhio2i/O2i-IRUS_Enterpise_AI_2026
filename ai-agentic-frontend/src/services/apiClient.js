@@ -3603,7 +3603,7 @@ export async function copyTextToClipboard(text) {
 async function requestStrategy(path, options = {}, fallback = 'Strategy request failed') {
   const method = options.method || 'GET';
   const headers = getAuthHeaders(options.body ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' });
-  const res = await fetch(`${BACKEND_URL}/api/strategy${path}`, { ...options, method, headers });
+  const res = await fetch(`${BACKEND_URL}/api/marketing/strategy${path}`, { ...options, method, headers });
   if (res.status === 204) return true;
   if (!res.ok) throw new Error(await parseErrorResponse(res, fallback));
   return res.json();
