@@ -105,6 +105,8 @@ const PageRouter = () => {
     case 'marketing.customer360':   return <Customer360Page />;
     case 'marketing.scoring':       return <PredictiveScoringPage />;
     case 'marketing.attribution':   return <AttributionPage />;
+    case 'marketing.goals':         return <GoalsPage />;
+    case 'marketing.actionPlan':    return <ActionPlanPage />;
     case 'strategy':
     case 'strategy.goals':          return <GoalsPage />;
     case 'strategy.timelines':      return <TimelinesPage />;

@@ -105,6 +105,8 @@ const AGENTS = [
       { id: 'marketing.customer360',  label: 'Customer 360',        icon: UserSquare2 },
       { id: 'marketing.scoring',      label: 'Predictive Scoring',  icon: Target },
       { id: 'marketing.attribution',  label: 'Attribution & ROI',   icon: PieChart },
+      { id: 'marketing.goals',        label: 'Goals & Targets',     icon: Target },
+      { id: 'marketing.actionPlan',   label: 'Plan of Action',      icon: Briefcase },
     ],
   },
   {

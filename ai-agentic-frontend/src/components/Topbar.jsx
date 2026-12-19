@@ -37,6 +37,8 @@ const BREADCRUMBS = {
   'marketing.customer360': ['Marketing', 'Customer 360 Profiles'],
   'marketing.scoring': ['Marketing', 'Predictive Scoring Radar'],
   'marketing.attribution': ['Marketing', 'Attribution & ROI Analytics'],
+  'marketing.goals': ['Marketing', 'Goals & Targets'],
+  'marketing.actionPlan': ['Marketing', 'Plan of Action'],
   'strategy': ['Strategy', 'Leadership & Strategy'],
   'strategy.goals': ['Strategy', 'Goals & Sub-Goals'],
   'strategy.timelines': ['Strategy', 'Strategic Timelines'],

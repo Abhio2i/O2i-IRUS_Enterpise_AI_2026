@@ -28,7 +28,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/public/**").permitAll()
                         .requestMatchers("/blogs", "/blogs/**").permitAll()
                         .requestMatchers("/api/marketing/campaigns/senders").permitAll()
-                        .requestMatchers("/api/operations/**", "/api/strategy/**", "/api/finance/**", "/api/hr/**", "/api/security/**").hasAnyRole("SUPER_ADMIN", "ADMIN", "USER")
+                        .requestMatchers("/api/strategy/**").hasAnyRole("SUPER_ADMIN", "ADMIN", "USER", "MARKETING_CLIENT")
+                        .requestMatchers("/api/operations/**", "/api/finance/**", "/api/hr/**", "/api/security/**").hasAnyRole("SUPER_ADMIN", "ADMIN", "USER")
                         .requestMatchers("/", "/index.html", "/*.html", "/css/**", "/js/**", "/favicon.ico", "/error").permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(resourceServer -> resourceServer

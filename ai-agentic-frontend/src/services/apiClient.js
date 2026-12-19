@@ -3596,8 +3596,60 @@ export async function copyTextToClipboard(text) {
   return false;
 }
 
+// =========================================================================
+// Multi-Tenant Goals, Targets & Plan of Action (/api/strategy/**)
+// =========================================================================
 
+async function requestStrategy(path, options = {}, fallback = 'Strategy request failed') {
+  const method = options.method || 'GET';
+  const headers = getAuthHeaders(options.body ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' });
+  const res = await fetch(`${BACKEND_URL}/api/strategy${path}`, { ...options, method, headers });
+  if (res.status === 204) return true;
+  if (!res.ok) throw new Error(await parseErrorResponse(res, fallback));
+  return res.json();
+}
 
+export function getStrategyOverview() {
+  return requestStrategy('/overview', {}, 'Failed to load workspace goals and action plans');
+}
 
+export function createStrategyGoal(payload) {
+  return requestStrategy('/goals', { method: 'POST', body: JSON.stringify(payload) }, 'Failed to create goal');
+}
 
+export function updateStrategyGoal(goalId, payload) {
+  return requestStrategy(`/goals/${encodeURIComponent(goalId)}`, { method: 'PUT', body: JSON.stringify(payload) }, 'Failed to update goal');
+}
+
+export function deleteStrategyGoal(goalId) {
+  return requestStrategy(`/goals/${encodeURIComponent(goalId)}`, { method: 'DELETE' }, 'Failed to delete goal');
+}
+
+export function addStrategyTarget(goalId, payload) {
+  return requestStrategy(`/goals/${encodeURIComponent(goalId)}/targets`, { method: 'POST', body: JSON.stringify(payload) }, 'Failed to add target');
+}
+
+export function updateStrategyTarget(targetId, payload) {
+  return requestStrategy(`/targets/${encodeURIComponent(targetId)}`, { method: 'PUT', body: JSON.stringify(payload) }, 'Failed to update target');
+}
+
+export function deleteStrategyTarget(targetId) {
+  return requestStrategy(`/targets/${encodeURIComponent(targetId)}`, { method: 'DELETE' }, 'Failed to delete target');
+}
+
+export function createStrategyActionPlan(payload) {
+  return requestStrategy('/action-plans', { method: 'POST', body: JSON.stringify(payload) }, 'Failed to create action plan');
+}
+
+export function updateStrategyActionPlan(planId, payload) {
+  return requestStrategy(`/action-plans/${encodeURIComponent(planId)}`, { method: 'PUT', body: JSON.stringify(payload) }, 'Failed to update action plan');
+}
+
+export function deleteStrategyActionPlan(planId) {
+  return requestStrategy(`/action-plans/${encodeURIComponent(planId)}`, { method: 'DELETE' }, 'Failed to delete action plan');
+}
+
+export function generateStrategyWithAi(objective) {
+  return requestStrategy('/ai-generate', { method: 'POST', body: JSON.stringify({ objective }) }, 'AI Goal & Plan generation failed');
+}
 

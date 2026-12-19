@@ -1,155 +1,260 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { addActionPlan, updateActionPlanStatus, toggleActionStep } from '../../store/strategySlice';
 import {
-  Briefcase, CheckCircle2, Circle, AlertCircle, Clock, DollarSign,
-  TrendingUp, Plus, Filter, User, Users, ArrowRight, ShieldCheck, X, Check
+  Briefcase, CheckCircle2, Circle, Clock, DollarSign, TrendingUp,
+  Plus, User, ShieldCheck, X, Trash2, ExternalLink, RefreshCw
 } from 'lucide-react';
 import { StrategyNav } from './StrategyNav';
+import { setActiveRoute } from '../../store/navigationSlice';
+import {
+  getStrategyOverview,
+  createStrategyActionPlan,
+  updateStrategyActionPlan,
+  deleteStrategyActionPlan,
+} from '../../services/apiClient';
 
 const STATUS_CONFIG = {
   DRAFT: { label: 'DRAFT', color: '#8b5cf6', bg: 'rgba(139, 92, 246, 0.1)', border: 'rgba(139, 92, 246, 0.3)' },
-  APPROVED: { label: 'EXECUTIVE APPROVED', color: '#6366f1', bg: 'rgba(99, 102, 241, 0.1)', border: 'rgba(99, 102, 241, 0.3)' },
+  APPROVED: { label: 'APPROVED', color: '#6366f1', bg: 'rgba(99, 102, 241, 0.1)', border: 'rgba(99, 102, 241, 0.3)' },
   IN_EXECUTION: { label: 'IN EXECUTION', color: '#06b6d4', bg: 'rgba(6, 182, 212, 0.1)', border: 'rgba(6, 182, 212, 0.3)' },
   COMPLETED: { label: 'COMPLETED', color: '#22c55e', bg: 'rgba(34, 197, 94, 0.1)', border: 'rgba(34, 197, 94, 0.3)' },
 };
 
+const LINKED_MODULES = [
+  { id: 'marketing.leads', label: 'Lead Management' },
+  { id: 'marketing.scraper', label: 'Lead Finder (Scraper)' },
+  { id: 'marketing.studio', label: 'Email Sender' },
+  { id: 'marketing.linkedin', label: 'LinkedIn DM Studio' },
+  { id: 'marketing.blogStudio', label: 'Blog Studio' },
+  { id: 'marketing.proposals', label: 'Proposals' },
+];
+
+const STREAMS = ['ALL', 'Lead Generation', 'Outreach & Sales', 'Content & SEO', 'Proposals & Closing', 'Operations'];
+
 export const ActionPlanPage = () => {
   const dispatch = useDispatch();
-  const actionPlans = useSelector((s) => s.strategy.actionPlans || []);
+  const authUser = useSelector((s) => s.auth.user);
+
+  const [workspaceName, setWorkspaceName] = useState('');
+  const [goals, setGoals] = useState([]);
+  const [actionPlans, setActionPlans] = useState([]);
+  const [loading, setLoading] = useState(true);
 
   const [selectedStream, setSelectedStream] = useState('ALL');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [newStepTextByPlan, setNewStepTextByPlan] = useState({});
+  const [saving, setSaving] = useState(false);
 
-  // New Action Plan Form
   const [newPlan, setNewPlan] = useState({
     title: '',
-    stream: 'Technology & AI',
+    goalId: '',
+    stream: 'Lead Generation',
     priority: 'HIGH',
-    leadOwner: 'Magnus Lind',
-    rResponsible: 'Staff Engineer',
-    aAccountable: 'Lead Owner',
-    budget: '$500,000',
-    startDate: '2027-01-01',
-    targetDate: '2027-06-30',
-    kpi: 'Clear milestone metric',
-    step1: 'Initiate technical specification review',
-    step2: 'Execute deployment to canary cluster',
+    leadOwner: '',
+    raciR: 'Marketing Ops',
+    raciA: 'Growth Lead',
+    raciC: 'Sales Team',
+    raciI: 'Management',
+    budget: '$5,000',
+    startDate: new Date().toISOString().slice(0, 10),
+    targetDate: '2027-03-31',
+    kpi: '20+ Qualified Leads / Week',
+    linkedModule: 'marketing.leads',
+    step1: 'Run daily prospect outreach & log interactions',
+    step2: 'Review pipeline conversion every Friday',
   });
 
-  const streams = ['ALL', 'Technology & AI', 'Revenue & Growth', 'ESG & Governance', 'Corporate Finance & M&A'];
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+
+  const showMsg = (msg, isErr = false) => {
+    if (isErr) {
+      setError(msg);
+      setNotice('');
+    } else {
+      setNotice(msg);
+      setError('');
+    }
+  };
+
+  const loadData = async () => {
+    setLoading(true);
+    try {
+      const ov = await getStrategyOverview();
+      setWorkspaceName(ov.workspaceName || authUser?.tenantName || '');
+      setGoals(Array.isArray(ov.goals) ? ov.goals : []);
+      setActionPlans(Array.isArray(ov.actionPlans) ? ov.actionPlans : []);
+    } catch (e) {
+      showMsg(e.message || 'Could not load action plans', true);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, [authUser?.tenantId]);
 
   const filteredPlans = selectedStream === 'ALL'
     ? actionPlans
     : actionPlans.filter((p) => p.stream === selectedStream);
 
-  const totalActionBudget = actionPlans.reduce((acc, p) => acc + parseFloat(p.budget.replace(/[^0-9.]/g, '') || 0), 0);
-  const activePlansCount = actionPlans.filter((p) => p.status === 'IN_EXECUTION').length;
+  const activeCount = actionPlans.filter((p) => p.status === 'IN_EXECUTION').length;
+  const completedStepsTotal = actionPlans.reduce((acc, p) => acc + (p.steps || []).filter((s) => s.done).length, 0);
+  const allStepsTotal = actionPlans.reduce((acc, p) => acc + (p.steps || []).length, 0);
+  const velocityPct = allStepsTotal === 0 ? 0 : Math.round((completedStepsTotal / allStepsTotal) * 100);
 
-  const handleCreatePlan = (e) => {
+  const handleCreatePlan = async (e) => {
     e.preventDefault();
-    if (!newPlan.title) return;
+    if (!newPlan.title.trim()) return;
+    setSaving(true);
+    try {
+      const steps = [];
+      if (newPlan.step1.trim()) steps.push({ step: newPlan.step1.trim(), done: false, dueDate: newPlan.targetDate, assignee: newPlan.leadOwner || 'Team' });
+      if (newPlan.step2.trim()) steps.push({ step: newPlan.step2.trim(), done: false, dueDate: newPlan.targetDate, assignee: newPlan.leadOwner || 'Team' });
 
-    const created = {
-      id: `ACT-0${actionPlans.length + 1}`,
-      title: newPlan.title,
-      stream: newPlan.stream,
-      priority: newPlan.priority,
-      leadOwner: newPlan.leadOwner,
-      raci: {
-        r: newPlan.rResponsible || 'Lead Specialist',
-        a: newPlan.leadOwner,
-        c: 'Strategy Council',
-        i: 'Executive Board',
-      },
-      status: 'APPROVED',
-      startDate: newPlan.startDate,
-      targetDate: newPlan.targetDate,
-      budget: newPlan.budget,
-      kpi: newPlan.kpi,
-      actionSteps: [
-        { step: newPlan.step1 || 'Architecture & RACI alignment', done: true },
-        { step: newPlan.step2 || 'Execute initial phase rollout', done: false },
-      ]
-    };
+      const created = await createStrategyActionPlan({
+        title: newPlan.title.trim(),
+        goalId: newPlan.goalId || '',
+        stream: newPlan.stream,
+        priority: newPlan.priority,
+        leadOwner: newPlan.leadOwner.trim() || `${workspaceName || 'Workspace'} Lead`,
+        raciR: newPlan.raciR.trim(),
+        raciA: newPlan.raciA.trim() || newPlan.leadOwner.trim(),
+        raciC: newPlan.raciC.trim(),
+        raciI: newPlan.raciI.trim(),
+        status: 'IN_EXECUTION',
+        startDate: newPlan.startDate,
+        targetDate: newPlan.targetDate,
+        budget: newPlan.budget.trim(),
+        kpi: newPlan.kpi.trim(),
+        linkedModule: newPlan.linkedModule,
+        steps,
+      });
+      setActionPlans((prev) => [created, ...prev]);
+      setIsModalOpen(false);
+      setNewPlan((prev) => ({ ...prev, title: '' }));
+      showMsg(`Action plan "${created.title}" created!`);
+    } catch (err) {
+      showMsg(err.message || 'Could not save action plan', true);
+    } finally {
+      setSaving(false);
+    }
+  };
 
-    dispatch(addActionPlan(created));
-    setIsModalOpen(false);
-    setNewPlan({
-      title: '',
-      stream: 'Technology & AI',
-      priority: 'HIGH',
-      leadOwner: 'Magnus Lind',
-      rResponsible: 'Staff Engineer',
-      aAccountable: 'Lead Owner',
-      budget: '$500,000',
-      startDate: '2027-01-01',
-      targetDate: '2027-06-30',
-      kpi: 'Clear milestone metric',
-      step1: 'Initiate technical specification review',
-      step2: 'Execute deployment to canary cluster',
-    });
+  const handleToggleStep = async (plan, idx) => {
+    const nextSteps = (plan.steps || []).map((st, i) => (i === idx ? { ...st, done: !st.done } : st));
+    try {
+      const updated = await updateStrategyActionPlan(plan.id, { steps: nextSteps });
+      setActionPlans((prev) => prev.map((p) => (p.id === plan.id ? updated : p)));
+    } catch (err) {
+      showMsg(err.message || 'Could not update step', true);
+    }
+  };
+
+  const handleAddStep = async (plan) => {
+    const txt = (newStepTextByPlan[plan.id] || '').trim();
+    if (!txt) return;
+    const nextSteps = [...(plan.steps || []), { step: txt, done: false, dueDate: plan.targetDate || '', assignee: plan.leadOwner || '' }];
+    try {
+      const updated = await updateStrategyActionPlan(plan.id, { steps: nextSteps });
+      setActionPlans((prev) => prev.map((p) => (p.id === plan.id ? updated : p)));
+      setNewStepTextByPlan((prev) => ({ ...prev, [plan.id]: '' }));
+    } catch (err) {
+      showMsg(err.message || 'Could not add step', true);
+    }
+  };
+
+  const handleStatusChange = async (planId, nextStatus) => {
+    try {
+      const updated = await updateStrategyActionPlan(planId, { status: nextStatus });
+      setActionPlans((prev) => prev.map((p) => (p.id === planId ? updated : p)));
+    } catch (err) {
+      showMsg(err.message || 'Could not update status', true);
+    }
+  };
+
+  const handleDeletePlan = async (plan) => {
+    if (!window.confirm(`Delete action plan "${plan.title}"?`)) return;
+    try {
+      await deleteStrategyActionPlan(plan.id);
+      setActionPlans((prev) => prev.filter((p) => p.id !== plan.id));
+      showMsg(`Deleted "${plan.title}".`);
+    } catch (err) {
+      showMsg(err.message || 'Delete failed', true);
+    }
   };
 
   return (
     <div className="strategy-action-plan-page">
-      {/* Leadership & Strategy Suite Sub-Nav */}
-      <StrategyNav />
+      <StrategyNav workspaceName={workspaceName} />
 
-      {/* Page Header */}
       <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16 }}>
         <div className="page-title-block">
-          <div className="page-tag">Leadership & Strategy · Tactical Execution</div>
+          <div className="page-tag">{workspaceName || 'Workspace'} · Tactical Execution</div>
           <h2>Plan of Action</h2>
-          <p>Strategic action plans, RACI accountability matrices, budget allocations, and tactical step-by-step execution.</p>
+          <p>Workspace-isolated action plans, RACI owners, linked goals, checklists, and 1-click tool launch.</p>
         </div>
 
-        <button
-          className="btn btn-primary"
-          onClick={() => setIsModalOpen(true)}
-          style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '9px 16px', fontWeight: 600 }}
-        >
-          <Plus size={16} /> New Action Plan
-        </button>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={loadData} disabled={loading}>
+            <RefreshCw size={13} className={loading ? 'spin' : ''} />
+          </button>
+          <button
+            className="btn btn-primary"
+            onClick={() => setIsModalOpen(true)}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '9px 16px', fontWeight: 600 }}
+          >
+            <Plus size={16} /> New Action Plan
+          </button>
+        </div>
       </div>
 
-      {/* KPI Stats Grid */}
-      <div className="stats-grid cols-4" style={{ marginBottom: 22 }}>
-        <div className="stat-card">
-          <div className="stat-label">Active Action Plans <CheckCircle2 size={13} /></div>
-          <div className="stat-value">{activePlansCount} / {actionPlans.length}</div>
-          <div className="stat-sub">Tactical initiatives executing</div>
+      {notice && (
+        <div style={{ padding: '10px 14px', borderRadius: 8, background: 'rgba(34,197,94,0.1)', border: '1px solid rgba(34,197,94,0.28)', color: '#16a34a', fontSize: 12.5, marginBottom: 14 }}>
+          {notice}
         </div>
-
-        <div className="stat-card">
-          <div className="stat-label">Allocated Capital <DollarSign size={13} /></div>
-          <div className="stat-value">${(totalActionBudget).toFixed(1)}M</div>
-          <div className="stat-sub">Direct strategic initiatives pool</div>
+      )}
+      {error && (
+        <div style={{ padding: '10px 14px', borderRadius: 8, background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.28)', color: '#dc2626', fontSize: 12.5, marginBottom: 14 }}>
+          {error}
         </div>
+      )}
 
+      {/* KPI Strip */}
+      <div className="stats-grid cols-4" style={{ marginBottom: 18 }}>
         <div className="stat-card">
-          <div className="stat-label">Execution Velocity <TrendingUp size={13} /></div>
-          <div className="stat-value">94.2%</div>
-          <div className="stat-sub">Milestones on schedule</div>
+          <div className="stat-label">Active Plans <CheckCircle2 size={13} /></div>
+          <div className="stat-value">{activeCount} / {actionPlans.length}</div>
+          <div className="stat-sub">Executing in {workspaceName || 'workspace'}</div>
         </div>
-
         <div className="stat-card">
-          <div className="stat-label">RACI Governance <ShieldCheck size={13} color="var(--success)" /></div>
-          <div className="stat-value" style={{ color: 'var(--success)' }}>100% Signed</div>
-          <div className="stat-sub">Clear executive accountability</div>
+          <div className="stat-label">Steps Completed <TrendingUp size={13} /></div>
+          <div className="stat-value">{completedStepsTotal} / {allStepsTotal}</div>
+          <div className="stat-sub">{velocityPct}% checklist completion</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-label">Linked Goals <Briefcase size={13} /></div>
+          <div className="stat-value">{goals.length}</div>
+          <div className="stat-sub">Workspace strategic objectives</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-label">RACI Accountability <ShieldCheck size={13} color="var(--success)" /></div>
+          <div className="stat-value" style={{ color: 'var(--success)' }}>Active</div>
+          <div className="stat-sub">Isolated tenant governance</div>
         </div>
       </div>
 
       {/* Filter by Stream */}
-      <div className="card" style={{ padding: '12px 18px', marginBottom: 22 }}>
+      <div className="card" style={{ padding: '12px 16px', marginBottom: 18 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <span style={{ fontSize: 13, color: 'var(--text-secondary)', fontWeight: 600 }}>Filter Strategic Stream:</span>
-          {streams.map((str) => (
+          <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', fontWeight: 600 }}>Workstream:</span>
+          {STREAMS.map((str) => (
             <button
               key={str}
-              className={`btn btn-sm ${selectedStream === str ? 'btn-primary' : 'btn-ghost'}`}
+              className={`btn btn-xs ${selectedStream === str ? 'btn-solid' : 'btn-ghost'}`}
+              style={selectedStream === str ? { background: '#6366f1', color: '#fff', border: 'none' } : undefined}
               onClick={() => setSelectedStream(str)}
-              style={{ fontSize: 12 }}
             >
               {str}
             </button>
@@ -157,323 +262,194 @@ export const ActionPlanPage = () => {
         </div>
       </div>
 
-      {/* Action Plans Cards Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(380px, 1fr))', gap: 18 }}>
-        {filteredPlans.map((plan) => {
-          const statusCfg = STATUS_CONFIG[plan.status] || STATUS_CONFIG.IN_EXECUTION;
-          const completedSteps = plan.actionSteps.filter((s) => s.done).length;
-          const stepPct = Math.round((completedSteps / plan.actionSteps.length) * 100);
+      {/* Action Plans Grid */}
+      {loading ? (
+        <div className="card" style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>Loading action plans...</div>
+      ) : filteredPlans.length === 0 ? (
+        <div className="card" style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>
+          No action plans in this workstream yet. Click <strong>New Action Plan</strong> above to create one!
+        </div>
+      ) : (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(430px, 1fr))', gap: 16 }}>
+          {filteredPlans.map((plan) => {
+            const st = STATUS_CONFIG[plan.status] || STATUS_CONFIG.IN_EXECUTION;
+            const steps = plan.steps || [];
+            const doneCount = steps.filter((s) => s.done).length;
+            const modMeta = LINKED_MODULES.find((m) => m.id === plan.linkedModule);
 
-          return (
-            <div
-              key={plan.id}
-              className="card"
-              style={{
-                padding: '20px',
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between',
-                transition: 'border-color 0.15s ease',
-              }}
-            >
-              <div>
-                {/* Header Row: ID, Priority, Stream, Status */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span
-                      style={{
-                        fontFamily: 'JetBrains Mono, monospace',
-                        fontSize: 11,
-                        padding: '2px 8px',
-                        borderRadius: 4,
-                        background: 'var(--bg-elevated)',
-                        border: '1px solid var(--border-default)',
-                        color: 'var(--text-secondary)',
-                      }}
-                    >
-                      {plan.id}
-                    </span>
-                    <span
-                      style={{
-                        fontSize: 10.5,
-                        fontWeight: 700,
-                        padding: '2px 7px',
-                        borderRadius: 3,
-                        color: plan.priority === 'HIGH' ? 'var(--warning)' : 'var(--text-secondary)',
-                        background: 'var(--bg-base)',
-                      }}
-                    >
-                      {plan.priority} PRIORITY
-                    </span>
+            return (
+              <div key={plan.id} className="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12, borderTop: `3px solid ${st.color}` }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+                      <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 8px', borderRadius: 4, background: 'rgba(99,102,241,0.14)', color: '#6366f1' }}>
+                        {plan.stream}
+                      </span>
+                      <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 8px', borderRadius: 4, background: 'rgba(234,88,12,0.12)', color: '#ea580c' }}>
+                        {plan.priority}
+                      </span>
+                      <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: st.bg, color: st.color, border: `1px solid ${st.border}` }}>
+                        {st.label}
+                      </span>
+                    </div>
+                    <h3 style={{ margin: '0 0 4px', fontSize: 15.5, fontWeight: 700 }}>{plan.title}</h3>
+                    {plan.goalTitle && (
+                      <div style={{ fontSize: 11.5, color: '#2563eb', fontWeight: 600 }}>Goal: {plan.goalTitle}</div>
+                    )}
                   </div>
 
-                  <span
-                    style={{
-                      fontSize: 10.5,
-                      fontWeight: 700,
-                      padding: '2px 8px',
-                      borderRadius: 10,
-                      color: statusCfg.color,
-                      background: statusCfg.bg,
-                      border: `1px solid ${statusCfg.border}`,
-                    }}
-                  >
-                    ● {statusCfg.label}
-                  </span>
+                  <button type="button" className="btn btn-xs btn-ghost" style={{ color: '#dc2626' }} onClick={() => handleDeletePlan(plan)}>
+                    <Trash2 size={13} />
+                  </button>
                 </div>
 
-                <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 4 }}>
-                  {plan.stream}
+                {/* Meta Row */}
+                <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 11.5, color: 'var(--text-muted)' }}>
+                  {plan.leadOwner && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><User size={11} /> {plan.leadOwner}</span>}
+                  {(plan.startDate || plan.targetDate) && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Clock size={11} /> {plan.startDate || 'Now'} → {plan.targetDate || 'TBD'}</span>}
+                  {plan.budget && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><DollarSign size={11} /> {plan.budget}</span>}
                 </div>
 
-                {/* Title */}
-                <h3 style={{ fontSize: 16, fontWeight: 700, marginBottom: 8, lineHeight: 1.35 }}>
-                  {plan.title}
-                </h3>
-
-                {/* Key Result Target Metric */}
-                <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginBottom: 14 }}>
-                  Target KPI: <strong style={{ color: 'var(--text-primary)' }}>{plan.kpi}</strong>
-                </div>
-
-                {/* Action Steps Checklist */}
-                <div style={{ background: 'var(--bg-elevated)', padding: '12px 14px', borderRadius: 8, marginBottom: 16 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                    <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                      Execution Roadmap ({completedSteps}/{plan.actionSteps.length})
-                    </span>
-                    <span style={{ fontSize: 11, fontFamily: 'JetBrains Mono, monospace', color: 'var(--text-muted)' }}>
-                      {stepPct}%
-                    </span>
+                {/* KPI & RACI */}
+                <div style={{ padding: 10, borderRadius: 8, background: 'var(--bg-hover)', fontSize: 11.5, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  {plan.kpi && <div><strong>Success KPI:</strong> {plan.kpi}</div>}
+                  <div style={{ color: 'var(--text-secondary)' }}>
+                    <strong>R:</strong> {plan.raciR || '—'} · <strong>A:</strong> {plan.raciA || '—'} · <strong>C:</strong> {plan.raciC || '—'} · <strong>I:</strong> {plan.raciI || '—'}
                   </div>
+                </div>
 
-                  {/* Progress Line */}
-                  <div style={{ height: 4, background: 'var(--bg-base)', borderRadius: 2, overflow: 'hidden', marginBottom: 10 }}>
-                    <div style={{ height: '100%', width: `${stepPct}%`, background: stepPct === 100 ? 'var(--success)' : '#06b6d4' }} />
+                {/* Steps Checklist */}
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>
+                    Execution Checklist ({doneCount}/{steps.length})
                   </div>
-
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    {plan.actionSteps.map((step, sIdx) => (
+                    {steps.map((s, idx) => (
                       <div
-                        key={sIdx}
-                        onClick={() => dispatch(toggleActionStep({ planId: plan.id, stepIndex: sIdx }))}
+                        key={idx}
+                        onClick={() => handleToggleStep(plan, idx)}
                         style={{
                           display: 'flex',
                           alignItems: 'center',
+                          justifyContent: 'space-between',
                           gap: 8,
+                          padding: '6px 10px',
+                          borderRadius: 6,
+                          background: 'var(--bg-surface)',
+                          border: '1px solid var(--border-subtle)',
                           cursor: 'pointer',
                           fontSize: 12,
-                          color: step.done ? 'var(--text-muted)' : 'var(--text-primary)',
-                          textDecoration: step.done ? 'line-through' : 'none',
                         }}
                       >
-                        {step.done ? (
-                          <CheckCircle2 size={14} color="#22c55e" style={{ flexShrink: 0 }} />
-                        ) : (
-                          <Circle size={14} color="var(--border-strong)" style={{ flexShrink: 0 }} />
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          {s.done ? <CheckCircle2 size={14} color="#16a34a" /> : <Circle size={14} color="var(--text-muted)" />}
+                          <span style={{ textDecoration: s.done ? 'line-through' : 'none', color: s.done ? 'var(--text-muted)' : 'var(--text-primary)' }}>
+                            {s.step}
+                          </span>
+                        </div>
+                        {(s.assignee || s.dueDate) && (
+                          <span style={{ fontSize: 10.5, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                            {[s.assignee, s.dueDate].filter(Boolean).join(' · ')}
+                          </span>
                         )}
-                        <span>{step.step}</span>
                       </div>
                     ))}
                   </div>
+
+                  {/* Quick add step */}
+                  <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+                    <input
+                      className="input"
+                      style={{ height: 28, fontSize: 11.5, flex: 1 }}
+                      placeholder="+ Add action step..."
+                      value={newStepTextByPlan[plan.id] || ''}
+                      onChange={(e) => setNewStepTextByPlan((prev) => ({ ...prev, [plan.id]: e.target.value }))}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddStep(plan); } }}
+                    />
+                    <button type="button" className="btn btn-xs btn-ghost" onClick={() => handleAddStep(plan)}>Add</button>
+                  </div>
                 </div>
 
-                {/* RACI Matrix Grid */}
-                <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', borderRadius: 6, padding: '10px 12px', marginBottom: 14 }}>
-                  <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 6 }}>
-                    RACI Governance Matrix
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 8px', fontSize: 11.5 }}>
-                    <div><span style={{ fontWeight: 700, color: 'var(--accent)' }}>[R]</span> {plan.raci.r}</div>
-                    <div><span style={{ fontWeight: 700, color: 'var(--success)' }}>[A]</span> {plan.raci.a}</div>
-                    <div><span style={{ fontWeight: 700, color: 'var(--warning)' }}>[C]</span> {plan.raci.c}</div>
-                    <div><span style={{ fontWeight: 700, color: '#06b6d4' }}>[I]</span> {plan.raci.i}</div>
-                  </div>
-                </div>
+                {/* Card Footer: Status & Launch Linked Website Tool */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 10, borderTop: '1px solid var(--border-default)', gap: 8, flexWrap: 'wrap' }}>
+                  <select
+                    className="input"
+                    style={{ height: 28, fontSize: 11.5, width: 145, padding: '2px 8px' }}
+                    value={plan.status}
+                    onChange={(e) => handleStatusChange(plan.id, e.target.value)}
+                  >
+                    {Object.keys(STATUS_CONFIG).map((k) => (
+                      <option key={k} value={k}>{STATUS_CONFIG[k].label}</option>
+                    ))}
+                  </select>
 
-                {/* Meta: Budget & Dates */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                  <div>Budget: <strong style={{ color: 'var(--text-primary)', fontFamily: 'JetBrains Mono, monospace' }}>{plan.budget}</strong></div>
-                  <div>Period: <span style={{ fontFamily: 'JetBrains Mono, monospace' }}>{plan.startDate.slice(0, 7)} ➔ {plan.targetDate.slice(0, 7)}</span></div>
+                  {modMeta && (
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-solid"
+                      style={{ background: '#2563eb', color: '#fff', border: 'none' }}
+                      onClick={() => dispatch(setActiveRoute(modMeta.id))}
+                    >
+                      <ExternalLink size={11} /> Open {modMeta.label}
+                    </button>
+                  )}
                 </div>
               </div>
+            );
+          })}
+        </div>
+      )}
 
-              {/* Status Update Quick Buttons */}
-              <div style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Lead: {plan.leadOwner}</span>
-                <select
-                  value={plan.status}
-                  onChange={(e) => dispatch(updateActionPlanStatus({ id: plan.id, status: e.target.value }))}
-                  style={{
-                    fontSize: 10.5,
-                    background: 'var(--bg-base)',
-                    color: 'var(--text-secondary)',
-                    border: '1px solid var(--border-subtle)',
-                    borderRadius: 4,
-                    padding: '2px 6px',
-                  }}
-                >
-                  <option value="DRAFT">Draft</option>
-                  <option value="APPROVED">Approved</option>
-                  <option value="IN_EXECUTION">In Execution</option>
-                  <option value="COMPLETED">Completed</option>
+      {/* New Action Plan Modal */}
+      {isModalOpen && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 16 }}>
+          <div className="card" style={{ width: '100%', maxWidth: 560, padding: 24, maxHeight: '90vh', overflowY: 'auto' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <h3 style={{ margin: 0 }}>New Action Plan ({workspaceName})</h3>
+              <button className="btn btn-ghost btn-xs" onClick={() => setIsModalOpen(false)}><X size={16} /></button>
+            </div>
+            <form onSubmit={handleCreatePlan} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <input className="input" required placeholder="Action Plan Title *" value={newPlan.title} onChange={(e) => setNewPlan({ ...newPlan, title: e.target.value })} />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <select className="input" value={newPlan.goalId} onChange={(e) => setNewPlan({ ...newPlan, goalId: e.target.value })}>
+                  <option value="">Link to Goal (Optional)</option>
+                  {goals.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}
+                </select>
+                <select className="input" value={newPlan.stream} onChange={(e) => setNewPlan({ ...newPlan, stream: e.target.value })}>
+                  {STREAMS.filter((s) => s !== 'ALL').map((s) => <option key={s} value={s}>{s}</option>)}
                 </select>
               </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Modal: New Action Plan */}
-      {isModalOpen && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0,0,0,0.7)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: 16,
-          }}
-        >
-          <div className="card" style={{ width: '100%', maxWidth: 540, padding: 24, boxShadow: 'var(--shadow-modal)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
-              <div>
-                <h3 style={{ fontSize: 18, fontWeight: 700 }}>Initiate Strategic Action Plan</h3>
-                <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Assign RACI roles, budget, and tactical milestone steps.</p>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+                <select className="input" value={newPlan.priority} onChange={(e) => setNewPlan({ ...newPlan, priority: e.target.value })}>
+                  <option value="CRITICAL">CRITICAL</option>
+                  <option value="HIGH">HIGH</option>
+                  <option value="MEDIUM">MEDIUM</option>
+                  <option value="LOW">LOW</option>
+                </select>
+                <input className="input" placeholder="Lead Owner" value={newPlan.leadOwner} onChange={(e) => setNewPlan({ ...newPlan, leadOwner: e.target.value })} />
+                <input className="input" placeholder="Budget" value={newPlan.budget} onChange={(e) => setNewPlan({ ...newPlan, budget: e.target.value })} />
               </div>
-              <button className="btn btn-ghost" onClick={() => setIsModalOpen(false)} style={{ padding: 6 }}>
-                <X size={18} />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreatePlan} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div>
-                <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
-                  Action Plan Title *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Cross-Border VAT Reverse-Charge Automated Clearing"
-                  value={newPlan.title}
-                  onChange={(e) => setNewPlan({ ...newPlan, title: e.target.value })}
-                  className="input"
-                  style={{ width: '100%' }}
-                />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 6 }}>
+                <input className="input" placeholder="R (Responsible)" value={newPlan.raciR} onChange={(e) => setNewPlan({ ...newPlan, raciR: e.target.value })} />
+                <input className="input" placeholder="A (Accountable)" value={newPlan.raciA} onChange={(e) => setNewPlan({ ...newPlan, raciA: e.target.value })} />
+                <input className="input" placeholder="C (Consulted)" value={newPlan.raciC} onChange={(e) => setNewPlan({ ...newPlan, raciC: e.target.value })} />
+                <input className="input" placeholder="I (Informed)" value={newPlan.raciI} onChange={(e) => setNewPlan({ ...newPlan, raciI: e.target.value })} />
               </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                <div>
-                  <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
-                    Strategic Stream
-                  </label>
-                  <select
-                    value={newPlan.stream}
-                    onChange={(e) => setNewPlan({ ...newPlan, stream: e.target.value })}
-                    className="input"
-                    style={{ width: '100%' }}
-                  >
-                    <option value="Technology & AI">Technology & AI</option>
-                    <option value="Revenue & Growth">Revenue & Growth</option>
-                    <option value="ESG & Governance">ESG & Governance</option>
-                    <option value="Corporate Finance & M&A">Corporate Finance & M&A</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
-                    Accountable Lead [A]
-                  </label>
-                  <input
-                    type="text"
-                    value={newPlan.leadOwner}
-                    onChange={(e) => setNewPlan({ ...newPlan, leadOwner: e.target.value })}
-                    className="input"
-                    style={{ width: '100%' }}
-                  />
-                </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <input type="date" className="input" value={newPlan.startDate} onChange={(e) => setNewPlan({ ...newPlan, startDate: e.target.value })} />
+                <input type="date" className="input" value={newPlan.targetDate} onChange={(e) => setNewPlan({ ...newPlan, targetDate: e.target.value })} />
               </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                <div>
-                  <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
-                    Responsible Lead [R]
-                  </label>
-                  <input
-                    type="text"
-                    value={newPlan.rResponsible}
-                    onChange={(e) => setNewPlan({ ...newPlan, rResponsible: e.target.value })}
-                    className="input"
-                    style={{ width: '100%' }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
-                    Allocated Budget
-                  </label>
-                  <input
-                    type="text"
-                    value={newPlan.budget}
-                    onChange={(e) => setNewPlan({ ...newPlan, budget: e.target.value })}
-                    className="input"
-                    style={{ width: '100%' }}
-                  />
-                </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 8 }}>
+                <input className="input" placeholder="Success KPI" value={newPlan.kpi} onChange={(e) => setNewPlan({ ...newPlan, kpi: e.target.value })} />
+                <select className="input" value={newPlan.linkedModule} onChange={(e) => setNewPlan({ ...newPlan, linkedModule: e.target.value })}>
+                  {LINKED_MODULES.map((m) => <option key={m.id} value={m.id}>Tool: {m.label}</option>)}
+                </select>
               </div>
-
-              <div>
-                <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
-                  Target KPI Metric
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. 100% Tax accuracy across 4 Nordic jurisdictions"
-                  value={newPlan.kpi}
-                  onChange={(e) => setNewPlan({ ...newPlan, kpi: e.target.value })}
-                  className="input"
-                  style={{ width: '100%' }}
-                />
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                <div>
-                  <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
-                    Step 1
-                  </label>
-                  <input
-                    type="text"
-                    value={newPlan.step1}
-                    onChange={(e) => setNewPlan({ ...newPlan, step1: e.target.value })}
-                    className="input"
-                    style={{ width: '100%' }}
-                  />
-                </div>
-                <div>
-                  <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
-                    Step 2
-                  </label>
-                  <input
-                    type="text"
-                    value={newPlan.step2}
-                    onChange={(e) => setNewPlan({ ...newPlan, step2: e.target.value })}
-                    className="input"
-                    style={{ width: '100%' }}
-                  />
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>
-                <button type="button" className="btn btn-ghost" onClick={() => setIsModalOpen(false)}>
-                  Cancel
-                </button>
-                <button type="submit" className="btn btn-primary">
-                  Commit Action Plan
-                </button>
+              <input className="input" placeholder="Initial Step 1" value={newPlan.step1} onChange={(e) => setNewPlan({ ...newPlan, step1: e.target.value })} />
+              <input className="input" placeholder="Initial Step 2" value={newPlan.step2} onChange={(e) => setNewPlan({ ...newPlan, step2: e.target.value })} />
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
+                <button type="button" className="btn btn-ghost" onClick={() => setIsModalOpen(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Create Plan'}</button>
               </div>
             </form>
           </div>
@@ -482,4 +458,3 @@ export const ActionPlanPage = () => {
     </div>
   );
 };
-export default ActionPlanPage;
