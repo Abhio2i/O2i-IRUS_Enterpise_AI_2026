@@ -90,10 +90,10 @@ const AGENTS = [
     status: 'live',
     route: 'marketing',
     children: [
-      { id: 'marketing.leads',        label: 'Lead Management',     icon: UserCheck },
-      { id: 'marketing.scraper',      label: 'Lead Finder (Scraper)', icon: Radar },
       { id: 'marketing.goals',        label: 'Goals & Targets',     icon: Target },
       { id: 'marketing.actionPlan',   label: 'Plan of Action',      icon: Briefcase },
+      { id: 'marketing.leads',        label: 'Lead Management',     icon: UserCheck },
+      { id: 'marketing.scraper',      label: 'Lead Finder (Scraper)', icon: Radar },
       { id: 'marketing.proposals',    label: 'Proposals',           icon: FileSignature },
       { id: 'marketing.lists',        label: 'Customer Lists',      icon: List },
       { id: 'marketing.recs',         label: 'Recommendations',     icon: Lightbulb },

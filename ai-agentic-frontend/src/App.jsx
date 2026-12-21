@@ -75,7 +75,7 @@ const PageRouter = () => {
   const route = useSelector((s) => s.navigation.activeRoute);
   const authUser = useSelector((s) => s.auth.user);
   const effectiveRoute = authUser?.role === 'MARKETING_CLIENT' && !String(route || '').startsWith('marketing')
-    ? 'marketing.leads'
+    ? 'marketing.goals'
     : route;
 
   switch (effectiveRoute) {
