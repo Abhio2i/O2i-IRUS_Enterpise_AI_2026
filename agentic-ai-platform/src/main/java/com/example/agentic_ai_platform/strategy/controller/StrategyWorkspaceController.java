@@ -3,6 +3,8 @@ package com.example.agentic_ai_platform.strategy.controller;
 import com.example.agentic_ai_platform.strategy.service.StrategyWorkspaceService;
 import java.util.Map;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -20,6 +22,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping({"/api/strategy", "/api/marketing/strategy"})
 public class StrategyWorkspaceController {
 
+    private static final Logger log = LoggerFactory.getLogger(StrategyWorkspaceController.class);
     private final StrategyWorkspaceService service;
 
     public StrategyWorkspaceController(StrategyWorkspaceService service) {
@@ -126,7 +129,15 @@ public class StrategyWorkspaceController {
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> generateWithAi(@RequestBody(required = false) Map<String, Object> body, JwtAuthenticationToken auth) {
         String objective = body != null && body.get("objective") != null ? body.get("objective").toString() : "";
-        return service.generateWithAi(tenantId(auth), objective);
+        try {
+            return service.generateWithAi(tenantId(auth), objective);
+        } catch (ResponseStatusException rse) {
+            throw rse;
+        } catch (Exception e) {
+            log.error("AI Goal & Plan generation error", e);
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    e.getMessage() != null ? e.getMessage() : "Could not generate AI Goal & Plan");
+        }
     }
 
     private UUID tenantId(JwtAuthenticationToken auth) {

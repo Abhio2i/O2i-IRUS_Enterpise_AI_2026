@@ -22,6 +22,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
@@ -33,6 +37,9 @@ import tools.jackson.databind.ObjectMapper;
  */
 @Service
 public class StrategyWorkspaceService {
+
+    private static final Logger log = LoggerFactory.getLogger(StrategyWorkspaceService.class);
+    private static final Pattern NUMBER_RX = Pattern.compile("\\b(\\d{1,6})\\b");
 
     private final StrategyGoalRepository goalRepo;
     private final StrategyGoalTargetRepository targetRepo;
@@ -100,18 +107,18 @@ public class StrategyWorkspaceService {
 
     @Transactional
     public Map<String, Object> createGoal(UUID tenantId, Map<String, Object> body) {
-        String title = str(body.get("title"));
+        String title = clip(str(body.get("title")), 250);
         if (title.isBlank()) throw new IllegalArgumentException("Goal title is required");
 
         StrategyGoal g = new StrategyGoal(UUID.randomUUID(), tenantId, title);
-        if (hasText(body.get("pillar"))) g.setPillar(str(body.get("pillar")));
+        if (hasText(body.get("pillar"))) g.setPillar(clip(str(body.get("pillar")), 110));
         if (hasText(body.get("description"))) g.setDescription(str(body.get("description")));
-        if (hasText(body.get("ownerName"))) g.setOwnerName(str(body.get("ownerName")));
-        if (hasText(body.get("startDate"))) g.setStartDate(str(body.get("startDate")));
-        if (hasText(body.get("targetDate"))) g.setTargetDate(str(body.get("targetDate")));
-        if (hasText(body.get("budget"))) g.setBudget(str(body.get("budget")));
-        if (hasText(body.get("priority"))) g.setPriority(str(body.get("priority")).toUpperCase(Locale.ROOT));
-        if (hasText(body.get("status"))) g.setStatus(str(body.get("status")).toUpperCase(Locale.ROOT));
+        if (hasText(body.get("ownerName"))) g.setOwnerName(clip(str(body.get("ownerName")), 150));
+        if (hasText(body.get("startDate"))) g.setStartDate(clip(str(body.get("startDate")), 38));
+        if (hasText(body.get("targetDate"))) g.setTargetDate(clip(str(body.get("targetDate")), 38));
+        if (hasText(body.get("budget"))) g.setBudget(clip(str(body.get("budget")), 75));
+        if (hasText(body.get("priority"))) g.setPriority(clip(str(body.get("priority")).toUpperCase(Locale.ROOT), 18));
+        if (hasText(body.get("status"))) g.setStatus(clip(str(body.get("status")).toUpperCase(Locale.ROOT), 28));
         g.setUpdatedAt(Instant.now());
         goalRepo.save(g);
 
@@ -133,15 +140,15 @@ public class StrategyWorkspaceService {
     public Map<String, Object> updateGoal(UUID tenantId, UUID goalId, Map<String, Object> body) {
         StrategyGoal g = goalRepo.findByIdAndTenantId(goalId, tenantId)
                 .orElseThrow(() -> new IllegalArgumentException("Goal not found"));
-        if (hasText(body.get("title"))) g.setTitle(str(body.get("title")));
-        if (hasText(body.get("pillar"))) g.setPillar(str(body.get("pillar")));
+        if (hasText(body.get("title"))) g.setTitle(clip(str(body.get("title")), 250));
+        if (hasText(body.get("pillar"))) g.setPillar(clip(str(body.get("pillar")), 110));
         if (body.containsKey("description")) g.setDescription(str(body.get("description")));
-        if (body.containsKey("ownerName")) g.setOwnerName(str(body.get("ownerName")));
-        if (body.containsKey("startDate")) g.setStartDate(str(body.get("startDate")));
-        if (body.containsKey("targetDate")) g.setTargetDate(str(body.get("targetDate")));
-        if (body.containsKey("budget")) g.setBudget(str(body.get("budget")));
-        if (hasText(body.get("priority"))) g.setPriority(str(body.get("priority")).toUpperCase(Locale.ROOT));
-        if (hasText(body.get("status"))) g.setStatus(str(body.get("status")).toUpperCase(Locale.ROOT));
+        if (body.containsKey("ownerName")) g.setOwnerName(clip(str(body.get("ownerName")), 150));
+        if (body.containsKey("startDate")) g.setStartDate(clip(str(body.get("startDate")), 38));
+        if (body.containsKey("targetDate")) g.setTargetDate(clip(str(body.get("targetDate")), 38));
+        if (body.containsKey("budget")) g.setBudget(clip(str(body.get("budget")), 75));
+        if (hasText(body.get("priority"))) g.setPriority(clip(str(body.get("priority")).toUpperCase(Locale.ROOT), 18));
+        if (hasText(body.get("status"))) g.setStatus(clip(str(body.get("status")).toUpperCase(Locale.ROOT), 28));
         g.setUpdatedAt(Instant.now());
         goalRepo.save(g);
 
@@ -171,12 +178,12 @@ public class StrategyWorkspaceService {
     public Map<String, Object> updateTarget(UUID tenantId, UUID targetId, Map<String, Object> body) {
         StrategyGoalTarget t = targetRepo.findByIdAndTenantId(targetId, tenantId)
                 .orElseThrow(() -> new IllegalArgumentException("Target not found"));
-        if (hasText(body.get("metricName"))) t.setMetricName(str(body.get("metricName")));
+        if (hasText(body.get("metricName"))) t.setMetricName(clip(str(body.get("metricName")), 210));
         if (body.get("targetValue") != null) t.setTargetValue(Math.max(1, num(body.get("targetValue"), t.getTargetValue())));
         if (body.get("currentValue") != null) t.setCurrentValue(Math.max(0, num(body.get("currentValue"), t.getCurrentValue())));
-        if (hasText(body.get("unit"))) t.setUnit(str(body.get("unit")));
+        if (hasText(body.get("unit"))) t.setUnit(clip(str(body.get("unit")), 38));
         if (hasText(body.get("metricSource"))) t.setMetricSource(normalizeMetricSource(str(body.get("metricSource"))));
-        if (body.containsKey("deadline")) t.setDeadline(str(body.get("deadline")));
+        if (body.containsKey("deadline")) t.setDeadline(clip(str(body.get("deadline")), 38));
         StrategyGoalTarget saved = targetRepo.save(t);
         return toTargetDto(saved, computeLiveMetrics(tenantId));
     }
@@ -226,60 +233,82 @@ public class StrategyWorkspaceService {
                 + wsName + "\" (" + wsDesc + "). "
                 + "Available live auto-metrics on this website: AUTO_CRM_TOTAL_LEADS, AUTO_CRM_HOT_LEADS, AUTO_CRM_WON_DEALS, AUTO_CRM_BUY_LEADS, AUTO_CRM_RENT_LEADS, AUTO_SCRAPED_BUY, AUTO_SCRAPED_RENT, AUTO_BLOGS_PUBLISHED, MANUAL. "
                 + "Available linked modules: marketing.leads, marketing.scraper, marketing.studio, marketing.linkedin, marketing.blogStudio, marketing.proposals. "
+                + "Keep goal.title under 120 chars, targetDate as short YYYY-MM-DD (under 20 chars), deadline under 25 chars, unit under 20 chars, and targetValue as a plain number. "
                 + "Return ONLY JSON: {\"goal\":{\"title\":\"...\",\"pillar\":\"Revenue & Sales|Lead Generation|Outreach & Conversions|Brand & Content|Operations\",\"description\":\"...\",\"ownerName\":\"...\",\"priority\":\"HIGH|CRITICAL\",\"targetDate\":\"2027-03-31\",\"budget\":\"...\"},"
                 + "\"targets\":[{\"metricName\":\"...\",\"targetValue\":50,\"unit\":\"Leads|Deals|Blogs|Bookings\",\"metricSource\":\"AUTO_... or MANUAL\",\"deadline\":\"Q1 2027\"}],"
                 + "\"actionPlan\":{\"title\":\"...\",\"stream\":\"Lead Generation|Outreach & Sales|Content & SEO|Proposals & Closing\",\"priority\":\"HIGH|CRITICAL\",\"leadOwner\":\"...\",\"kpi\":\"...\",\"linkedModule\":\"marketing.leads|marketing.scraper|marketing.blogStudio|marketing.studio|marketing.linkedin|marketing.proposals\",\"steps\":[{\"step\":\"...\",\"dueDate\":\"2027-01-15\",\"assignee\":\"...\"}]}}.";
 
-        JsonNode json = groq.generateStructuredJson(sys, "Business Objective:\n" + objective);
-
-        String today = Instant.now().toString().substring(0, 10);
-        JsonNode gNode = json.path("goal");
-        StrategyGoal goal = new StrategyGoal(UUID.randomUUID(), tenantId,
-                nonBlankOr(gNode.path("title").asText(""), objective));
-        goal.setPillar(nonBlankOr(gNode.path("pillar").asText(""), "Revenue & Sales"));
-        goal.setDescription(nonBlankOr(gNode.path("description").asText(""), objective));
-        goal.setOwnerName(nonBlankOr(gNode.path("ownerName").asText(""), wsName + " Lead"));
-        goal.setStartDate(today);
-        goal.setTargetDate(nonBlankOr(gNode.path("targetDate").asText(""), "2027-03-31"));
-        goal.setBudget(nonBlankOr(gNode.path("budget").asText(""), "$5,000"));
-        goal.setPriority(nonBlankOr(gNode.path("priority").asText(""), "HIGH").toUpperCase(Locale.ROOT));
-        goalRepo.save(goal);
-
-        JsonNode tArr = json.path("targets");
-        if (tArr.isArray()) {
-            for (JsonNode tn : tArr) {
-                String mn = tn.path("metricName").asText("").trim();
-                if (mn.isBlank()) continue;
-                StrategyGoalTarget tgt = new StrategyGoalTarget(UUID.randomUUID(), goal.getId(), tenantId, mn);
-                tgt.setTargetValue(Math.max(1, tn.path("targetValue").asDouble(25)));
-                tgt.setUnit(nonBlankOr(tn.path("unit").asText(""), "Count"));
-                tgt.setMetricSource(normalizeMetricSource(tn.path("metricSource").asText("MANUAL")));
-                tgt.setDeadline(nonBlankOr(tn.path("deadline").asText(""), "Q1 2027"));
-                targetRepo.save(tgt);
-            }
+        JsonNode json;
+        try {
+            json = groq.generateStructuredJson(sys, "Business Objective:\n" + clip(objective, 2500));
+        } catch (Exception e) {
+            log.warn("Groq AI goal generation failed for tenant {}, using smart fallback: {}", tenantId, e.getMessage());
+            json = buildFallbackAiJson(wsName, objective);
         }
 
-        JsonNode pNode = json.path("actionPlan");
+        String today = Instant.now().toString().substring(0, 10);
+        JsonNode gNode = json != null ? json.path("goal") : objectMapper.createObjectNode();
+        String fallbackTitle = summarizeTitle(objective, wsName);
+        StrategyGoal goal = new StrategyGoal(UUID.randomUUID(), tenantId,
+                clip(nonBlankOr(gNode.path("title").asText(""), fallbackTitle), 250));
+        goal.setPillar(clip(nonBlankOr(gNode.path("pillar").asText(""), "Revenue & Sales"), 110));
+        goal.setDescription(nonBlankOr(gNode.path("description").asText(""), objective));
+        goal.setOwnerName(clip(nonBlankOr(gNode.path("ownerName").asText(""), wsName + " Lead"), 150));
+        goal.setStartDate(today);
+        goal.setTargetDate(clip(nonBlankOr(gNode.path("targetDate").asText(""), "2027-12-31"), 38));
+        goal.setBudget(clip(nonBlankOr(gNode.path("budget").asText(""), "$5,000"), 75));
+        goal.setPriority(clip(nonBlankOr(gNode.path("priority").asText(""), "HIGH").toUpperCase(Locale.ROOT), 18));
+        goalRepo.save(goal);
+
+        int savedTargets = 0;
+        JsonNode tArr = json != null ? json.path("targets") : null;
+        if (tArr != null && tArr.isArray()) {
+            for (JsonNode tn : tArr) {
+                String mn = clip(tn.path("metricName").asText("").trim(), 210);
+                if (mn.isBlank()) continue;
+                StrategyGoalTarget tgt = new StrategyGoalTarget(UUID.randomUUID(), goal.getId(), tenantId, mn);
+                double tv = tn.path("targetValue").isNumber()
+                        ? tn.path("targetValue").asDouble(25)
+                        : num(tn.path("targetValue").asText("25"), 25);
+                tgt.setTargetValue(Math.max(1, tv));
+                tgt.setUnit(clip(nonBlankOr(tn.path("unit").asText(""), "Count"), 38));
+                tgt.setMetricSource(normalizeMetricSource(tn.path("metricSource").asText("MANUAL")));
+                tgt.setDeadline(clip(nonBlankOr(tn.path("deadline").asText(""), "Q1 2027"), 38));
+                targetRepo.save(tgt);
+                savedTargets++;
+            }
+        }
+        if (savedTargets == 0) {
+            double inferred = extractFirstTargetNumber(objective, 50);
+            StrategyGoalTarget fallbackTgt = new StrategyGoalTarget(UUID.randomUUID(), goal.getId(), tenantId, clip("Target Goal: " + fallbackTitle, 210));
+            fallbackTgt.setTargetValue(inferred);
+            fallbackTgt.setUnit("Deals");
+            fallbackTgt.setMetricSource("AUTO_CRM_WON_DEALS");
+            fallbackTgt.setDeadline("2027-12-31");
+            targetRepo.save(fallbackTgt);
+        }
+
+        JsonNode pNode = json != null ? json.path("actionPlan") : objectMapper.createObjectNode();
         StrategyActionPlan plan = new StrategyActionPlan(UUID.randomUUID(), tenantId,
-                nonBlankOr(pNode.path("title").asText(""), "Execution Plan: " + goal.getTitle()));
+                clip(nonBlankOr(pNode.path("title").asText(""), "Action Plan: " + goal.getTitle()), 250));
         plan.setGoalId(goal.getId());
-        plan.setStream(nonBlankOr(pNode.path("stream").asText(""), "Lead Generation"));
-        plan.setPriority(nonBlankOr(pNode.path("priority").asText(""), "HIGH").toUpperCase(Locale.ROOT));
-        plan.setLeadOwner(nonBlankOr(pNode.path("leadOwner").asText(""), wsName + " Team"));
-        plan.setRaciR(wsName + " Ops");
-        plan.setRaciA(plan.getLeadOwner());
+        plan.setStream(clip(nonBlankOr(pNode.path("stream").asText(""), "Lead Generation"), 110));
+        plan.setPriority(clip(nonBlankOr(pNode.path("priority").asText(""), "HIGH").toUpperCase(Locale.ROOT), 18));
+        plan.setLeadOwner(clip(nonBlankOr(pNode.path("leadOwner").asText(""), wsName + " Team"), 150));
+        plan.setRaciR(clip(wsName + " Ops", 110));
+        plan.setRaciA(clip(plan.getLeadOwner(), 110));
         plan.setRaciC("Leadership");
         plan.setRaciI("Stakeholders");
         plan.setStatus("IN_EXECUTION");
         plan.setStartDate(today);
-        plan.setTargetDate(goal.getTargetDate());
-        plan.setBudget(goal.getBudget());
-        plan.setKpi(nonBlankOr(pNode.path("kpi").asText(""), "Complete 100% of linked targets"));
-        plan.setLinkedModule(nonBlankOr(pNode.path("linkedModule").asText(""), "marketing.leads"));
+        plan.setTargetDate(clip(goal.getTargetDate(), 38));
+        plan.setBudget(clip(goal.getBudget(), 75));
+        plan.setKpi(clip(nonBlankOr(pNode.path("kpi").asText(""), "Complete 100% of linked targets"), 210));
+        plan.setLinkedModule(clip(nonBlankOr(pNode.path("linkedModule").asText(""), "marketing.leads"), 75));
 
         List<Map<String, Object>> stepsList = new ArrayList<>();
         JsonNode sArr = pNode.path("steps");
-        if (sArr.isArray()) {
+        if (sArr != null && sArr.isArray()) {
             for (JsonNode sn : sArr) {
                 if (sn.isTextual()) {
                     String txt = sn.asText("").trim();
@@ -292,11 +321,16 @@ public class StrategyWorkspaceService {
                         stepsList.add(Map.of(
                                 "step", txt,
                                 "done", false,
-                                "dueDate", sn.path("dueDate").asText(""),
-                                "assignee", sn.path("assignee").asText("")));
+                                "dueDate", clip(sn.path("dueDate").asText(""), 38),
+                                "assignee", clip(sn.path("assignee").asText(""), 80)));
                     }
                 }
             }
+        }
+        if (stepsList.isEmpty()) {
+            stepsList.add(Map.of("step", "Launch lead generation & outreach campaign for " + wsName, "done", false, "dueDate", "", "assignee", plan.getLeadOwner()));
+            stepsList.add(Map.of("step", "Track HOT leads & follow-ups in Lead Management weekly", "done", false, "dueDate", "", "assignee", plan.getLeadOwner()));
+            stepsList.add(Map.of("step", "Publish supporting SEO articles via Blog Studio", "done", false, "dueDate", "", "assignee", "Marketing"));
         }
         try {
             plan.setStepsJson(objectMapper.writeValueAsString(stepsList));
@@ -346,30 +380,30 @@ public class StrategyWorkspaceService {
     }
 
     private StrategyGoalTarget buildTargetEntity(UUID goalId, UUID tenantId, Map<?, ?> m) {
-        StrategyGoalTarget t = new StrategyGoalTarget(UUID.randomUUID(), goalId, tenantId, str(m.get("metricName")));
+        StrategyGoalTarget t = new StrategyGoalTarget(UUID.randomUUID(), goalId, tenantId, clip(str(m.get("metricName")), 210));
         t.setTargetValue(Math.max(1, num(m.get("targetValue"), 50)));
         t.setCurrentValue(Math.max(0, num(m.get("currentValue"), 0)));
-        if (hasText(m.get("unit"))) t.setUnit(str(m.get("unit")));
+        if (hasText(m.get("unit"))) t.setUnit(clip(str(m.get("unit")), 38));
         t.setMetricSource(normalizeMetricSource(str(m.get("metricSource"))));
-        if (hasText(m.get("deadline"))) t.setDeadline(str(m.get("deadline")));
+        if (hasText(m.get("deadline"))) t.setDeadline(clip(str(m.get("deadline")), 38));
         return t;
     }
 
     private void applyPlanFields(StrategyActionPlan p, Map<String, Object> body, UUID tenantId) {
-        if (hasText(body.get("title"))) p.setTitle(str(body.get("title")));
-        if (hasText(body.get("stream"))) p.setStream(str(body.get("stream")));
-        if (hasText(body.get("priority"))) p.setPriority(str(body.get("priority")).toUpperCase(Locale.ROOT));
-        if (body.containsKey("leadOwner")) p.setLeadOwner(str(body.get("leadOwner")));
-        if (body.containsKey("raciR")) p.setRaciR(str(body.get("raciR")));
-        if (body.containsKey("raciA")) p.setRaciA(str(body.get("raciA")));
-        if (body.containsKey("raciC")) p.setRaciC(str(body.get("raciC")));
-        if (body.containsKey("raciI")) p.setRaciI(str(body.get("raciI")));
-        if (hasText(body.get("status"))) p.setStatus(str(body.get("status")).toUpperCase(Locale.ROOT));
-        if (body.containsKey("startDate")) p.setStartDate(str(body.get("startDate")));
-        if (body.containsKey("targetDate")) p.setTargetDate(str(body.get("targetDate")));
-        if (body.containsKey("budget")) p.setBudget(str(body.get("budget")));
-        if (body.containsKey("kpi")) p.setKpi(str(body.get("kpi")));
-        if (body.containsKey("linkedModule")) p.setLinkedModule(str(body.get("linkedModule")));
+        if (hasText(body.get("title"))) p.setTitle(clip(str(body.get("title")), 250));
+        if (hasText(body.get("stream"))) p.setStream(clip(str(body.get("stream")), 110));
+        if (hasText(body.get("priority"))) p.setPriority(clip(str(body.get("priority")).toUpperCase(Locale.ROOT), 18));
+        if (body.containsKey("leadOwner")) p.setLeadOwner(clip(str(body.get("leadOwner")), 150));
+        if (body.containsKey("raciR")) p.setRaciR(clip(str(body.get("raciR")), 110));
+        if (body.containsKey("raciA")) p.setRaciA(clip(str(body.get("raciA")), 110));
+        if (body.containsKey("raciC")) p.setRaciC(clip(str(body.get("raciC")), 110));
+        if (body.containsKey("raciI")) p.setRaciI(clip(str(body.get("raciI")), 110));
+        if (hasText(body.get("status"))) p.setStatus(clip(str(body.get("status")).toUpperCase(Locale.ROOT), 28));
+        if (body.containsKey("startDate")) p.setStartDate(clip(str(body.get("startDate")), 38));
+        if (body.containsKey("targetDate")) p.setTargetDate(clip(str(body.get("targetDate")), 38));
+        if (body.containsKey("budget")) p.setBudget(clip(str(body.get("budget")), 75));
+        if (body.containsKey("kpi")) p.setKpi(clip(str(body.get("kpi")), 210));
+        if (body.containsKey("linkedModule")) p.setLinkedModule(clip(str(body.get("linkedModule")), 75));
         if (body.containsKey("goalId")) {
             String gid = str(body.get("goalId"));
             if (gid.isBlank()) {
@@ -477,6 +511,68 @@ public class StrategyWorkspaceService {
                  "AUTO_BLOGS_PUBLISHED" -> s;
             default -> "MANUAL";
         };
+    }
+
+    private JsonNode buildFallbackAiJson(String wsName, String objective) {
+        double targetNum = extractFirstTargetNumber(objective, 50);
+        String shortTitle = summarizeTitle(objective, wsName);
+        boolean isBuy = objective.toLowerCase(Locale.ROOT).contains("buy")
+                || objective.toLowerCase(Locale.ROOT).contains("home")
+                || objective.toLowerCase(Locale.ROOT).contains("sell");
+        Map<String, Object> fallback = new LinkedHashMap<>();
+        fallback.put("goal", Map.of(
+                "title", shortTitle,
+                "pillar", "Revenue & Sales",
+                "description", objective,
+                "ownerName", wsName + " Team",
+                "priority", "HIGH",
+                "targetDate", "2027-12-31",
+                "budget", "$10,000"
+        ));
+        fallback.put("targets", List.of(
+                Map.of("metricName", shortTitle + " (Closed Deals)", "targetValue", targetNum, "unit", "Deals", "metricSource", "AUTO_CRM_WON_DEALS", "deadline", "2027-12-31"),
+                Map.of("metricName", "Qualified Buyer / Client Leads", "targetValue", Math.max(targetNum * 3, 50), "unit", "Leads", "metricSource", isBuy ? "AUTO_SCRAPED_BUY" : "AUTO_CRM_TOTAL_LEADS", "deadline", "2027-12-31"),
+                Map.of("metricName", "Supporting SEO Articles Published", "targetValue", 12, "unit", "Blogs", "metricSource", "AUTO_BLOGS_PUBLISHED", "deadline", "2027-12-31")
+        ));
+        fallback.put("actionPlan", Map.of(
+                "title", "Action Plan: " + clip(shortTitle, 180),
+                "stream", "Outreach & Sales",
+                "priority", "HIGH",
+                "leadOwner", wsName + " Lead",
+                "kpi", targetNum + " Deals Closed",
+                "linkedModule", isBuy ? "marketing.scraper" : "marketing.leads",
+                "steps", List.of(
+                        Map.of("step", "Collect qualified leads weekly and tag priority buyers in Lead Management", "dueDate", "2027-01-31", "assignee", wsName + " Team"),
+                        Map.of("step", "Run consistent follow-up campaigns via Email Sender & LinkedIn DM", "dueDate", "2027-03-31", "assignee", wsName + " Team"),
+                        Map.of("step", "Publish weekly authority blogs with visuals in Blog Studio", "dueDate", "2027-06-30", "assignee", "Marketing")
+                )
+        ));
+        return objectMapper.valueToTree(fallback);
+    }
+
+    private static String summarizeTitle(String objective, String wsName) {
+        if (objective == null || objective.isBlank()) return wsName + " Growth Goal";
+        String firstLine = objective.split("[\\r\\n]+")[0].trim();
+        if (firstLine.length() <= 110) return firstLine;
+        return firstLine.substring(0, 107).trim() + "...";
+    }
+
+    private static double extractFirstTargetNumber(String text, double def) {
+        if (text == null) return def;
+        Matcher m = NUMBER_RX.matcher(text);
+        if (m.find()) {
+            try {
+                double val = Double.parseDouble(m.group(1));
+                if (val >= 1 && val <= 100000) return val;
+            } catch (Exception ignored) {}
+        }
+        return def;
+    }
+
+    private static String clip(String s, int max) {
+        if (s == null) return "";
+        String t = s.trim();
+        return t.length() <= max ? t : t.substring(0, max);
     }
 
     private static String str(Object o) { return o == null ? "" : o.toString().trim(); }

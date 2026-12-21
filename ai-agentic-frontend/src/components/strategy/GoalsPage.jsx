@@ -295,10 +295,11 @@ export const GoalsPage = () => {
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 700, color: '#6366f1' }}>
           <Sparkles size={15} /> AI Goal + Plan Builder:
         </div>
-        <input
+        <textarea
           className="input"
-          style={{ flex: 1, minWidth: 260, fontSize: 13 }}
-          placeholder={`Describe your target for ${workspaceName || 'this workspace'} (e.g. "Get 80 Toronto condo buyers & close 6 deals in Q1")...`}
+          rows={2}
+          style={{ flex: 1, minWidth: 260, fontSize: 13, resize: 'vertical' }}
+          placeholder={`Describe your target or paste brief for ${workspaceName || 'this workspace'} (e.g. "Sell 52 homes in Brampton over a 52-week campaign")...`}
           value={aiObjective}
           onChange={(e) => setAiObjective(e.target.value)}
         />
