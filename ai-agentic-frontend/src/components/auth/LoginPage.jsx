@@ -4,28 +4,23 @@ import { setAuthenticatedUser, setAuthError, setAuthStatus } from '../../store/a
 import { addAuditLog } from '../../store/governanceSlice';
 import {
   login,
-  register,
   DEFAULT_TENANT_ID,
-  BACKEND_URL,
 } from '../../services/apiClient';
 import {
   Mail, Building2, KeyRound, Eye, EyeOff,
-  AlertCircle, CheckCircle2, Shield, ArrowRight, User, Check
+  AlertCircle, CheckCircle2, Shield, ArrowRight, Check
 } from 'lucide-react';
 
 export const LoginPage = () => {
   const dispatch = useDispatch();
   const theme = useSelector((s) => s.theme.mode);
 
-  const [mode, setMode] = useState('login'); // 'login' | 'register'
   const [tenantId, setTenantId] = useState(DEFAULT_TENANT_ID);
-  const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [successMsg, setSuccessMsg] = useState('');
   const [showTenantField, setShowTenantField] = useState(false);
 
   // Validation criteria
@@ -35,7 +30,6 @@ export const LoginPage = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');
-    setSuccessMsg('');
 
     // Client-side validations
     if (!email.trim() || !isEmailValid) {
@@ -53,85 +47,42 @@ export const LoginPage = () => {
       return;
     }
 
-    if (mode === 'register' && !displayName.trim()) {
-      setErrorMsg('Please enter your full name for registration.');
-      return;
-    }
-
     setLoading(true);
     dispatch(setAuthStatus('loading'));
 
     const effectiveTenantId = tenantId.trim() || DEFAULT_TENANT_ID;
 
     try {
-      if (mode === 'register') {
-        const safeDisplayName = displayName.trim() || 'Enterprise User';
-        const regRes = await register({
-          tenantId: effectiveTenantId,
-          email: email.trim(),
-          password,
-          displayName: safeDisplayName,
-        });
+      const res = await login({
+        tenantId: showTenantField ? (tenantId.trim() || null) : null,
+        email: email.trim(),
+        password,
+      });
 
-        dispatch(addAuditLog({
-          id: `AUD-${Math.floor(1000 + Math.random() * 9000)}`,
-          actor: email.trim(),
-          action: 'AUTH_REGISTER_SUCCESS',
-          endpoint: '/api/auth/register',
-          riskTier: 'LOW',
-          model: 'Auth Gateway / Bearer Token',
-          tokens: 0,
-          timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19) + ' UTC',
-          details: `Tenant account registered: "${regRes.displayName || safeDisplayName}" (${email.trim()})`,
-        }));
+      const userObj = {
+        userId: res.userId,
+        email: res.email || email.trim(),
+        displayName: res.displayName || (email.split('@')[0] === 'admin' ? 'Administrator' : email.split('@')[0]),
+        tenantId: res.tenantId || effectiveTenantId,
+        homeTenantId: res.homeTenantId || res.tenantId || effectiveTenantId,
+        tenantName: res.tenantName || 'Workspace',
+        tenantSlug: res.tenantSlug || '',
+        role: res.role || 'SUPER_ADMIN',
+        lastLogin: new Date().toISOString(),
+      };
 
-        setSuccessMsg('Account registered successfully! Access granted.');
-
-        const userObj = {
-          userId: regRes.userId,
-          email: regRes.email || email.trim(),
-          displayName: regRes.displayName || safeDisplayName,
-          tenantId: regRes.tenantId || effectiveTenantId,
-          homeTenantId: regRes.homeTenantId || regRes.tenantId || effectiveTenantId,
-          tenantName: regRes.tenantName || 'Workspace',
-          tenantSlug: regRes.tenantSlug || '',
-          role: regRes.role || 'MARKETING_CLIENT',
-          lastLogin: new Date().toISOString(),
-        };
-
-        dispatch(setAuthenticatedUser(userObj));
-      } else {
-        const res = await login({
-          tenantId: showTenantField ? (tenantId.trim() || null) : null,
-          email: email.trim(),
-          password,
-        });
-
-        const userObj = {
-          userId: res.userId,
-          email: res.email || email.trim(),
-          displayName: res.displayName || (email.split('@')[0] === 'admin' ? 'Administrator' : email.split('@')[0]),
-          tenantId: res.tenantId || effectiveTenantId,
-          homeTenantId: res.homeTenantId || res.tenantId || effectiveTenantId,
-          tenantName: res.tenantName || 'Workspace',
-          tenantSlug: res.tenantSlug || '',
-          role: res.role || 'SUPER_ADMIN',
-          lastLogin: new Date().toISOString(),
-        };
-
-        dispatch(setAuthenticatedUser(userObj));
-        dispatch(addAuditLog({
-          id: `AUD-${Math.floor(1000 + Math.random() * 9000)}`,
-          actor: email.trim(),
-          action: 'AUTH_LOGIN_SUCCESS',
-          endpoint: '/api/auth/login',
-          riskTier: 'LOW',
-          model: 'Auth Gateway / Bearer Token',
-          tokens: 0,
-          timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19) + ' UTC',
-          details: `User ${email.trim()} authenticated successfully with Bearer token.`,
-        }));
-      }
+      dispatch(setAuthenticatedUser(userObj));
+      dispatch(addAuditLog({
+        id: `AUD-${Math.floor(1000 + Math.random() * 9000)}`,
+        actor: email.trim(),
+        action: 'AUTH_LOGIN_SUCCESS',
+        endpoint: '/api/auth/login',
+        riskTier: 'LOW',
+        model: 'Auth Gateway / Bearer Token',
+        tokens: 0,
+        timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19) + ' UTC',
+        details: `User ${email.trim()} authenticated successfully with Bearer token.`,
+      }));
     } catch (err) {
       console.error('[AUTH ERROR]:', err);
       let msg = err.message || 'Authentication failed. Please verify your credentials.';
@@ -297,63 +248,11 @@ export const LoginPage = () => {
                 margin: '0 0 8px 0',
               }}
             >
-              {mode === 'login' ? 'Sign in to your account' : 'Create an account'}
+              Sign in to your workspace
             </h2>
             <p style={{ fontSize: 14, color: 'var(--text-secondary, #64748b)', margin: 0 }}>
-              {mode === 'login'
-                ? 'Welcome back. Enter your corporate credentials to continue.'
-                : 'Get started with your enterprise tenant access.'}
+              Enter the organization credentials issued by your O2i Master administrator.
             </p>
-          </div>
-
-          {/* Mode Switcher */}
-          <div
-            style={{
-              display: 'flex',
-              background: 'var(--bg-hover, #f1f5f9)',
-              padding: 4,
-              borderRadius: 8,
-              marginBottom: 24,
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => { setMode('login'); setErrorMsg(''); setSuccessMsg(''); }}
-              style={{
-                flex: 1,
-                padding: '8px 0',
-                border: 'none',
-                borderRadius: 6,
-                fontSize: 13,
-                fontWeight: 600,
-                cursor: 'pointer',
-                background: mode === 'login' ? 'var(--bg-elevated, #ffffff)' : 'transparent',
-                color: mode === 'login' ? 'var(--brand-primary, #2563eb)' : 'var(--text-secondary, #64748b)',
-                boxShadow: mode === 'login' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
-                transition: 'all 0.15s',
-              }}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => { setMode('register'); setErrorMsg(''); setSuccessMsg(''); }}
-              style={{
-                flex: 1,
-                padding: '8px 0',
-                border: 'none',
-                borderRadius: 6,
-                fontSize: 13,
-                fontWeight: 600,
-                cursor: 'pointer',
-                background: mode === 'register' ? 'var(--bg-elevated, #ffffff)' : 'transparent',
-                color: mode === 'register' ? 'var(--brand-primary, #2563eb)' : 'var(--text-secondary, #64748b)',
-                boxShadow: mode === 'register' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
-                transition: 'all 0.15s',
-              }}
-            >
-              Register
-            </button>
           </div>
 
           {/* Notifications */}
@@ -377,74 +276,8 @@ export const LoginPage = () => {
             </div>
           )}
 
-          {successMsg && (
-            <div
-              style={{
-                padding: '11px 14px',
-                borderRadius: 8,
-                background: 'rgba(34, 197, 94, 0.08)',
-                border: '1px solid rgba(34, 197, 94, 0.25)',
-                color: '#16a34a',
-                fontSize: 13,
-                marginBottom: 20,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10,
-              }}
-            >
-              <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
-              <div>{successMsg}</div>
-            </div>
-          )}
-
           {/* Form */}
           <form onSubmit={handleSubmit}>
-            {/* Display Name (Only in Register mode) */}
-            {mode === 'register' && (
-              <div style={{ marginBottom: 16 }}>
-                <label
-                  style={{
-                    display: 'block',
-                    fontSize: 13,
-                    fontWeight: 600,
-                    marginBottom: 6,
-                    color: 'var(--text-primary, #0f172a)',
-                  }}
-                >
-                  Full Name
-                </label>
-                <div style={{ position: 'relative' }}>
-                  <User
-                    size={16}
-                    style={{
-                      position: 'absolute',
-                      left: 12,
-                      top: '50%',
-                      transform: 'translateY(-50%)',
-                      color: 'var(--text-muted, #94a3b8)',
-                    }}
-                  />
-                  <input
-                    type="text"
-                    required
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="e.g. Hemant Kumar"
-                    style={{
-                      width: '100%',
-                      padding: '10px 14px 10px 38px',
-                      borderRadius: 8,
-                      border: '1px solid var(--border-default, #e2e8f0)',
-                      background: 'var(--bg-main, #ffffff)',
-                      color: 'var(--text-primary, #0f172a)',
-                      fontSize: 14,
-                      boxSizing: 'border-box',
-                      outline: 'none',
-                    }}
-                  />
-                </div>
-              </div>
-            )}
 
             {/* Email Address */}
             <div style={{ marginBottom: 16 }}>
@@ -503,11 +336,6 @@ export const LoginPage = () => {
                 >
                   Password
                 </label>
-                {mode === 'login' && (
-                  <span style={{ fontSize: 12, color: 'var(--brand-primary, #2563eb)', cursor: 'pointer' }}>
-                    Forgot password?
-                  </span>
-                )}
               </div>
               <div style={{ position: 'relative' }}>
                 <KeyRound
@@ -678,50 +506,14 @@ export const LoginPage = () => {
                 transition: 'background-color 0.15s',
               }}
             >
-              <span>{loading ? 'Please wait...' : mode === 'login' ? 'Sign in' : 'Create account'}</span>
+              <span>{loading ? 'Signing in...' : 'Sign in'}</span>
               <ArrowRight size={16} />
             </button>
           </form>
 
-          {/* Switch mode footer */}
-          <div style={{ textAlign: 'center', marginTop: 22, fontSize: 13, color: 'var(--text-secondary, #64748b)' }}>
-            {mode === 'login' ? (
-              <span>
-                Don't have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => { setMode('register'); setErrorMsg(''); setSuccessMsg(''); }}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    color: 'var(--brand-primary, #2563eb)',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    padding: 0,
-                  }}
-                >
-                  Sign up
-                </button>
-              </span>
-            ) : (
-              <span>
-                Already have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => { setMode('login'); setErrorMsg(''); setSuccessMsg(''); }}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    color: 'var(--brand-primary, #2563eb)',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    padding: 0,
-                  }}
-                >
-                  Sign in
-                </button>
-              </span>
-            )}
+          {/* Provisioning info footer */}
+          <div style={{ textAlign: 'center', marginTop: 22, fontSize: 12.5, color: 'var(--text-secondary, #64748b)' }}>
+            Organization accounts &amp; user credentials are provisioned by <strong>O2i Master</strong> Admin.
           </div>
         </div>
       </div>

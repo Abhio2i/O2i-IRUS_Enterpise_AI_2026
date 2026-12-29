@@ -1,19 +1,22 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useSelector } from 'react-redux';
 import {
   Sparkles, Globe, Share2, Send, CheckCircle, AlertCircle, Loader2, Trash2,
   Copy, ExternalLink, RefreshCw, Zap, FileText, MessageCircle, CalendarClock,
-  Rss, Eye, Edit3, X, Plus, Download, Bot, Image
+  Rss, Eye, Edit3, X, Plus, Download, Bot, Image, Upload
 } from 'lucide-react';
 import {
   BACKEND_URL,
+  getAccessToken,
   getBlogOverview,
   listBlogPosts,
   generateBlogPost,
   updateBlogPost,
   publishBlogPost,
   regenerateBlogImage,
+  uploadBlogCoverImage,
   queueBlogSocialPost,
+  generateBlogSocialCopy,
   deleteBlogPost,
   getBlogSettings,
   updateBlogSettings,
@@ -34,10 +37,20 @@ const stripHtml = (html) => {
   return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 };
 
-const resolveBlogCoverSrc = (post) => {
+const resolveBlogCoverSrc = (post, nonce = '') => {
   if (!post?.coverImageUrl || !post?.slug) return '';
-  const v = post.updatedAt ? `?v=${encodeURIComponent(post.updatedAt)}` : '';
-  return `${BACKEND_URL}/api/public/blogs/${encodeURIComponent(post.slug)}/cover${v}`;
+  const stamp = nonce || post.updatedAt || Date.now();
+  return `${BACKEND_URL}/api/public/blogs/${encodeURIComponent(post.slug)}/cover?v=${encodeURIComponent(stamp)}`;
+};
+
+const normalizeHtmlCoverSrc = (html, post, nonce = '') => {
+  if (!html) return '';
+  const freshSrc = resolveBlogCoverSrc(post, nonce);
+  if (!freshSrc) return html;
+  return html.replace(
+    /(<img\b[^>]*\bsrc\s*=\s*["'])[^"']*\/api\/public\/blogs\/[^"']*\/cover(?:\?[^"']*)?(["'])/gi,
+    `$1${freshSrc}$2`
+  );
 };
 
 export const BlogStudioPage = () => {
@@ -51,6 +64,9 @@ export const BlogStudioPage = () => {
   const [tone, setTone] = useState('EXECUTIVE');
   const [autoSocialQueue, setAutoSocialQueue] = useState(true);
   const [redditSubreddit, setRedditSubreddit] = useState('');
+  const [customCreateFile, setCustomCreateFile] = useState(null);
+  const createFileInputRef = useRef(null);
+  const modalFileInputRef = useRef(null);
   const [generating, setGenerating] = useState(false);
   const [runningAuto, setRunningAuto] = useState(false);
   const [savingAuto, setSavingAuto] = useState(false);
@@ -68,6 +84,11 @@ export const BlogStudioPage = () => {
   const [draftEdit, setDraftEdit] = useState(null);
   const [savingPost, setSavingPost] = useState(false);
   const [regenImgId, setRegenImgId] = useState('');
+  const [uploadingImgId, setUploadingImgId] = useState('');
+  const [generatingSocial, setGeneratingSocial] = useState(false);
+  const [copyingImg, setCopyingImg] = useState(false);
+  const [customImgPrompt, setCustomImgPrompt] = useState('');
+  const [imageNonce, setImageNonce] = useState(() => Date.now());
   const [socialTab, setSocialTab] = useState('ARTICLE'); // 'ARTICLE' | 'LINKEDIN' | 'REDDIT' | 'WHATSAPP'
 
   const [notice, setNotice] = useState('');
@@ -123,7 +144,7 @@ export const BlogStudioPage = () => {
       }
     };
     window.addEventListener('message', onMsg);
-    const ping = () => window.postMessage({ type: 'O2I_EXT_PING', backendUrl: BACKEND_URL }, '*');
+    const ping = () => window.postMessage({ type: 'O2I_EXT_PING', backendUrl: BACKEND_URL, token: getAccessToken() }, '*');
     ping();
     const timer = setInterval(ping, 6000);
     return () => {
@@ -134,7 +155,7 @@ export const BlogStudioPage = () => {
 
   const triggerExtensionBlogPoster = () => {
     setRunningExtPoster(true);
-    window.postMessage({ type: 'O2I_EXT_POST_BLOGS', backendUrl: BACKEND_URL }, '*');
+    window.postMessage({ type: 'O2I_EXT_POST_BLOGS', backendUrl: BACKEND_URL, token: getAccessToken() }, '*');
     setTimeout(() => setRunningExtPoster(false), 18000);
   };
 
@@ -142,6 +163,7 @@ export const BlogStudioPage = () => {
     setActivePost(post);
     setEditMode(startInEdit);
     setSocialTab('ARTICLE');
+    setCustomImgPrompt(post.coverImagePrompt || '');
     setDraftEdit({
       title: post.title || '',
       metaDescription: post.metaDescription || '',
@@ -162,22 +184,33 @@ export const BlogStudioPage = () => {
       if (redditSubreddit.trim()) {
         await updateBlogSettings({ redditSubreddit: redditSubreddit.trim().replace(/^\/?r\//i, '') }).catch(() => {});
       }
-      const created = await generateBlogPost({
+      const hasCustomFile = Boolean(customCreateFile);
+      let created = await generateBlogPost({
         topic: topic.trim() || null,
         tone,
         targetChannels: channels,
-        publishNow,
+        publishNow: hasCustomFile ? false : publishNow,
+        generateImage: !hasCustomFile,
       });
+      if (hasCustomFile && created?.id) {
+        created = await uploadBlogCoverImage(created.id, customCreateFile, `Custom cover for ${created.title}`);
+        if (publishNow) {
+          created = await publishBlogPost(created.id, { channels });
+        }
+      }
       setTopic('');
+      setCustomCreateFile(null);
+      if (createFileInputRef.current) createFileInputRef.current.value = '';
+      setImageNonce(Date.now());
       await loadAll();
       openPost(created, false);
       if (publishNow && autoSocialQueue && extConnected) {
         triggerExtensionBlogPoster();
-        showMsg(`Blog "${created.title}" live & Chrome Extension started posting on LinkedIn + Reddit!`);
+        showMsg(`Blog "${created.title}" live with ${hasCustomFile ? 'your custom cover image' : 'written-content AI cover'} & Extension started posting!`);
       } else {
         showMsg(
           publishNow
-            ? `Blog "${created.title}" generated & queued for LinkedIn + Reddit!`
+            ? `Blog "${created.title}" generated (${hasCustomFile ? 'your custom image' : 'AI cover matching blog text'}) & queued!`
             : `Blog draft "${created.title}" created!`
         );
       }
@@ -218,6 +251,9 @@ export const BlogStudioPage = () => {
     e?.stopPropagation?.();
     setPostingSocialId(post.id);
     try {
+      if (activePost?.id === post.id && draftEdit) {
+        await updateBlogPost(post.id, draftEdit);
+      }
       const updated = await queueBlogSocialPost(post.id, {
         channels,
         redditSubreddit: redditSubreddit.trim().replace(/^\/?r\//i, '') || undefined,
@@ -226,13 +262,13 @@ export const BlogStudioPage = () => {
       if (activePost?.id === updated.id) setActivePost(updated);
       const ov = await getBlogOverview();
       setOverview(ov);
-      if (extConnected && extVersion === '1.0.8') {
+      if (extConnected && (extVersion === '1.0.9' || extVersion === '1.0.8')) {
         triggerExtensionBlogPoster();
         showMsg(`Queued "${updated.title}" — Chrome Extension is posting to ${channels.join(' & ')} now!`);
       } else if (extConnected) {
-        showMsg('Queued! Update Chrome Extension to v1.0.8 (Download Zip) to auto-post on LinkedIn & Reddit.', true);
+        showMsg('Queued! Update Chrome Extension to v1.0.9 (Download Zip) to auto-post with cover image on LinkedIn & Reddit.', true);
       } else {
-        showMsg('Queued! Download & load Chrome Extension v1.0.8 so Chrome auto-posts to LinkedIn & Reddit.', true);
+        showMsg('Queued! Download & load Chrome Extension v1.0.9 so Chrome auto-posts to LinkedIn & Reddit.', true);
       }
     } catch (err) {
       showMsg(err.message || 'Could not queue blog auto-post', true);
@@ -257,21 +293,69 @@ export const BlogStudioPage = () => {
     }
   };
 
-  const handleRegenerateImage = async (post) => {
+  const handleRegenerateImage = async (post, promptOverride = null) => {
     if (!post?.id) return;
     setRegenImgId(post.id);
     try {
-      const updated = await regenerateBlogImage(post.id);
+      const currentTitle = activePost?.id === post.id && draftEdit ? draftEdit.title : post.title;
+      const currentMeta = activePost?.id === post.id && draftEdit ? draftEdit.metaDescription : post.metaDescription;
+      const currentTags = activePost?.id === post.id && draftEdit ? draftEdit.tags : post.tags;
+      const currentHtml = activePost?.id === post.id && draftEdit ? draftEdit.htmlContent : post.htmlContent;
+      const usePrompt = typeof promptOverride === 'string' && promptOverride.trim()
+        ? promptOverride.trim()
+        : (customImgPrompt.trim() && customImgPrompt.trim() !== (post.coverImagePrompt || '').trim() ? customImgPrompt.trim() : null);
+
+      const updated = await regenerateBlogImage(post.id, {
+        title: currentTitle,
+        metaDescription: currentMeta,
+        tags: currentTags,
+        htmlContent: currentHtml,
+        prompt: usePrompt,
+      });
+      const freshNonce = Date.now();
+      setImageNonce(freshNonce);
       setPosts(prev => prev.map(p => (p.id === updated.id ? updated : p)));
       if (activePost?.id === updated.id) {
         setActivePost(updated);
-        setDraftEdit(prev => prev ? { ...prev, htmlContent: updated.htmlContent || prev.htmlContent } : prev);
+        setCustomImgPrompt(updated.coverImagePrompt || '');
+        setDraftEdit(prev => prev ? {
+          ...prev,
+          title: updated.title || prev.title,
+          metaDescription: updated.metaDescription || prev.metaDescription,
+          tags: updated.tags || prev.tags,
+          htmlContent: updated.htmlContent || prev.htmlContent,
+        } : prev);
       }
-      showMsg(`New cover image generated & embedded into "${updated.title}"!`);
+      showMsg(`New cover image generated from written blog & updated!`);
     } catch (err) {
       showMsg(err.message || 'Could not regenerate image', true);
     } finally {
       setRegenImgId('');
+    }
+  };
+
+  const handleUploadCustomImage = async (post, file) => {
+    if (!post?.id || !file) return;
+    setUploadingImgId(post.id);
+    try {
+      if (activePost?.id === post.id && draftEdit) {
+        await updateBlogPost(post.id, draftEdit);
+      }
+      const updated = await uploadBlogCoverImage(post.id, file, `Custom cover: ${file.name}`);
+      const freshNonce = Date.now();
+      setImageNonce(freshNonce);
+      setPosts(prev => prev.map(p => (p.id === updated.id ? updated : p)));
+      if (activePost?.id === updated.id) {
+        setActivePost(updated);
+        setCustomImgPrompt(updated.coverImagePrompt || '');
+        setDraftEdit(prev => prev ? { ...prev, htmlContent: updated.htmlContent || prev.htmlContent } : prev);
+      }
+      showMsg(`Custom image "${file.name}" uploaded & set as blog cover!`);
+    } catch (err) {
+      showMsg(err.message || 'Failed to upload custom image', true);
+    } finally {
+      setUploadingImgId('');
+      if (modalFileInputRef.current) modalFileInputRef.current.value = '';
     }
   };
 
@@ -321,22 +405,120 @@ export const BlogStudioPage = () => {
     showMsg(ok ? `${label} copied!` : 'Copy failed.', !ok);
   };
 
+  const handleGenerateSocialFromBlog = async () => {
+    if (!activePost?.id || !draftEdit) return;
+    setGeneratingSocial(true);
+    try {
+      const updated = await generateBlogSocialCopy(activePost.id, {
+        title: draftEdit.title,
+        metaDescription: draftEdit.metaDescription,
+        tags: draftEdit.tags,
+        htmlContent: draftEdit.htmlContent,
+      });
+      setPosts(prev => prev.map(p => p.id === updated.id ? updated : p));
+      setActivePost(updated);
+      setDraftEdit(prev => prev ? {
+        ...prev,
+        linkedinCopy: updated.linkedinCopy || '',
+        redditTitle: updated.redditTitle || '',
+        redditCopy: updated.redditCopy || '',
+        whatsappCopy: updated.whatsappCopy || '',
+      } : prev);
+      showMsg('LinkedIn, Reddit & WhatsApp posts written directly from this blog!');
+    } catch (err) {
+      showMsg(err.message || 'Could not generate social posts from blog', true);
+    } finally {
+      setGeneratingSocial(false);
+    }
+  };
+
+  const coverUrlToPngBlob = async (coverSrc) => {
+    const res = await fetch(coverSrc, { cache: 'no-store' });
+    if (!res.ok) throw new Error('Could not load cover image');
+    const rawBlob = await res.blob();
+    if (rawBlob.type === 'image/png') return rawBlob;
+    const objUrl = URL.createObjectURL(rawBlob);
+    try {
+      const img = new window.Image();
+      img.crossOrigin = 'anonymous';
+      await new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = reject;
+        img.src = objUrl;
+      });
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth || 1200;
+      canvas.height = img.naturalHeight || 630;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const pngBlob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      if (!pngBlob) throw new Error('PNG conversion failed');
+      return pngBlob;
+    } finally {
+      URL.revokeObjectURL(objUrl);
+    }
+  };
+
+  const handleCopyCoverImage = async (post) => {
+    const src = resolveBlogCoverSrc(post, imageNonce);
+    if (!src) return;
+    setCopyingImg(true);
+    try {
+      if (!window.ClipboardItem || !navigator.clipboard?.write) {
+        throw new Error('Clipboard image copy is not supported in this browser; use Download Image instead.');
+      }
+      const pngBlob = await coverUrlToPngBlob(src);
+      await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': pngBlob })]);
+      showMsg('Cover image copied! Now press Ctrl+V inside LinkedIn / WhatsApp / Reddit to attach it.');
+    } catch (err) {
+      showMsg(err.message || 'Could not copy cover image; click Download Image to attach it.', true);
+    } finally {
+      setCopyingImg(false);
+    }
+  };
+
+  const handleDownloadCoverImage = async (post) => {
+    const src = resolveBlogCoverSrc(post, imageNonce);
+    if (!src) return;
+    try {
+      const pngBlob = await coverUrlToPngBlob(src);
+      const a = document.createElement('a');
+      const dlUrl = URL.createObjectURL(pngBlob);
+      a.href = dlUrl;
+      a.download = `${post.slug || 'blog'}-cover.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(dlUrl);
+      showMsg('Cover image downloaded as PNG!');
+    } catch {
+      window.open(src, '_blank', 'noopener');
+    }
+  };
+
+  const appendBlogUrl = (baseText, publicUrl) => {
+    const cleanText = (baseText || '').trim();
+    const url = (publicUrl || '').trim();
+    if (!url || cleanText.includes(url)) return cleanText;
+    return cleanText ? `${cleanText}\n\nRead full article: ${url}` : url;
+  };
+
   const shareLinkedIn = async (post, copyText) => {
-    const text = copyText || post.linkedinCopy || post.title;
-    await copyTextToClipboard(`${text}\n\n${post.publicUrl || ''}`.trim());
-    showMsg('LinkedIn post copied — paste into LinkedIn!');
+    const text = appendBlogUrl(copyText || post.linkedinCopy || post.title, post.publicUrl);
+    await copyTextToClipboard(text);
+    showMsg('LinkedIn post + article link copied! Click "Copy Image" if you want to paste the photo directly too.');
     window.open(`https://www.linkedin.com/feed/?shareActive=true&text=${encodeURIComponent(text)}`, '_blank', 'noopener');
   };
 
   const shareReddit = async (post, rTitle, rBody) => {
-    const title = rTitle || post.redditTitle || post.title;
-    const body = rBody || post.redditCopy || stripHtml(post.htmlContent);
-    await copyTextToClipboard(body);
+    const title = (rTitle || post.redditTitle || post.title || '').trim();
+    const body = appendBlogUrl(rBody || post.redditCopy || stripHtml(post.htmlContent), post.publicUrl);
+    await copyTextToClipboard(`${title}\n\n${body}`);
     window.open(`https://www.reddit.com/submit?title=${encodeURIComponent(title)}&text=${encodeURIComponent(body)}`, '_blank', 'noopener');
   };
 
   const shareWhatsApp = (post, waText) => {
-    const msg = `${waText || post.whatsappCopy || post.title}\n\n${post.publicUrl || ''}`.trim();
+    const msg = appendBlogUrl(waText || post.whatsappCopy || post.title, post.publicUrl);
     window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
   };
 
@@ -371,9 +553,9 @@ export const BlogStudioPage = () => {
             className="btn btn-ghost btn-sm"
             href="/o2i-linkedin-extension.zip"
             download="o2i-linkedin-extension.zip"
-            title="Download Chrome Extension v1.0.8 for LinkedIn & Reddit auto-posting"
+            title="Download Chrome Extension v1.0.9 for LinkedIn & Reddit auto-posting with cover image"
           >
-            <Download size={13} /> Extension v1.0.8 (.zip)
+            <Download size={13} /> Extension v1.0.9 (.zip)
           </a>
           <button
             className="btn btn-solid btn-sm"
@@ -393,31 +575,31 @@ export const BlogStudioPage = () => {
         style={{
           padding: '10px 14px', marginBottom: 14, display: 'flex', alignItems: 'center',
           justifyContent: 'space-between', flexWrap: 'wrap', gap: 10,
-          background: extConnected && extVersion === '1.0.8' ? 'rgba(34,197,94,0.08)' : 'rgba(245,158,11,0.08)',
-          borderColor: extConnected && extVersion === '1.0.8' ? 'rgba(34,197,94,0.28)' : 'rgba(245,158,11,0.28)',
+          background: extConnected && (extVersion === '1.0.9' || extVersion === '1.0.8') ? 'rgba(34,197,94,0.08)' : 'rgba(245,158,11,0.08)',
+          borderColor: extConnected && (extVersion === '1.0.9' || extVersion === '1.0.8') ? 'rgba(34,197,94,0.28)' : 'rgba(245,158,11,0.28)',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, flexWrap: 'wrap' }}>
-          <Bot size={15} color={extConnected && extVersion === '1.0.8' ? '#16a34a' : '#d97706'} />
+          <Bot size={15} color={extConnected && (extVersion === '1.0.9' || extVersion === '1.0.8') ? '#16a34a' : '#d97706'} />
           <strong>
             {extConnected
               ? `Chrome Extension v${extVersion || '1.0.0'} Connected`
               : 'Chrome Extension Not Detected'}
           </strong>
-          {extConnected && extVersion !== '1.0.8' && (
-            <span style={{ color: '#dc2626', fontWeight: 700 }}>
-              — Reload Extension v1.0.8 zip for LinkedIn &amp; Reddit Blog Auto-Poster!
+          {extConnected && extVersion !== '1.0.9' && (
+            <span style={{ color: '#d97706', fontWeight: 700 }}>
+              — Reload Extension v1.0.9 zip to attach blog cover images automatically on LinkedIn!
             </span>
           )}
-          {extConnected && extVersion === '1.0.8' && (
+          {extConnected && extVersion === '1.0.9' && (
             <span style={{ color: 'var(--text-secondary)' }}>
-              · Auto-posts queued blogs on your logged-in LinkedIn &amp; Reddit tabs every 2 min
+              · Auto-posts queued blogs with cover images on your logged-in LinkedIn &amp; Reddit tabs every 2 min
               {extBlogStatus ? ` · ${extBlogStatus}` : ''}
             </span>
           )}
           {!extConnected && (
             <span style={{ color: 'var(--text-secondary)' }}>
-              — Download Extension v1.0.8 zip &amp; load in chrome://extensions for $0 LinkedIn + Reddit auto-posting
+              — Download Extension v1.0.9 zip &amp; load in chrome://extensions for $0 LinkedIn + Reddit auto-posting
             </span>
           )}
         </div>
@@ -502,6 +684,37 @@ export const BlogStudioPage = () => {
                 value={redditSubreddit}
                 onChange={e => setRedditSubreddit(e.target.value)}
               />
+            </div>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <input
+                ref={createFileInputRef}
+                type="file"
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={e => setCustomCreateFile(e.target.files?.[0] || null)}
+              />
+              <button
+                type="button"
+                className="btn btn-xs btn-ghost"
+                onClick={() => createFileInputRef.current?.click()}
+                title="Optional: Upload your own cover image instead of AI generating one"
+              >
+                <Upload size={11} /> {customCreateFile ? customCreateFile.name : 'Upload My Cover Image (Optional)'}
+              </button>
+              {customCreateFile && (
+                <button
+                  type="button"
+                  className="btn btn-xs btn-ghost"
+                  style={{ color: '#dc2626', padding: '2px 5px' }}
+                  onClick={() => {
+                    setCustomCreateFile(null);
+                    if (createFileInputRef.current) createFileInputRef.current.value = '';
+                  }}
+                  title="Remove custom image (use AI cover matching blog)"
+                >
+                  <X size={11} />
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -603,9 +816,10 @@ export const BlogStudioPage = () => {
                   <h3 style={{ margin: '0 0 8px', fontSize: 15.5, fontWeight: 700, lineHeight: 1.35, color: 'var(--text-primary)' }}>
                     {p.title}
                   </h3>
-                  {resolveBlogCoverSrc(p) && (
+                  {resolveBlogCoverSrc(p, imageNonce) && (
                     <img
-                      src={resolveBlogCoverSrc(p)}
+                      key={`${p.id}-${p.updatedAt || imageNonce}`}
+                      src={resolveBlogCoverSrc(p, imageNonce)}
                       alt={p.title}
                       style={{ width: '100%', height: 155, objectFit: 'cover', borderRadius: 10, marginBottom: 10, display: 'block', border: '1px solid var(--border-default)' }}
                     />
@@ -717,14 +931,33 @@ export const BlogStudioPage = () => {
                 </button>
               </div>
 
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 {socialTab === 'ARTICLE' && (
                   <>
+                    <input
+                      ref={modalFileInputRef}
+                      type="file"
+                      accept="image/*"
+                      style={{ display: 'none' }}
+                      onChange={e => {
+                        const f = e.target.files?.[0];
+                        if (f) handleUploadCustomImage(activePost, f);
+                      }}
+                    />
+                    <button
+                      className="btn btn-xs btn-ghost"
+                      onClick={() => modalFileInputRef.current?.click()}
+                      disabled={uploadingImgId === activePost.id}
+                      title="Upload your own cover photo (PNG/JPG/WebP)"
+                    >
+                      {uploadingImgId === activePost.id ? <Loader2 size={12} className="spin" /> : <Upload size={12} />}
+                      {uploadingImgId === activePost.id ? 'Uploading...' : 'Upload Image'}
+                    </button>
                     <button
                       className="btn btn-xs btn-ghost"
                       onClick={() => handleRegenerateImage(activePost)}
                       disabled={regenImgId === activePost.id}
-                      title="Generate a fresh cover image matching this blog"
+                      title="Generate a fresh cover image matching this written blog"
                     >
                       {regenImgId === activePost.id ? <Loader2 size={12} className="spin" /> : <Image size={12} />}
                       {regenImgId === activePost.id ? 'Generating...' : 'Regenerate Image'}
@@ -789,16 +1022,108 @@ export const BlogStudioPage = () => {
                         {draftEdit.metaDescription}
                       </p>
                     )}
-                    {resolveBlogCoverSrc(activePost) && !(draftEdit.htmlContent || '').includes('/cover') && (
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 14, padding: '8px 10px', borderRadius: 8, background: 'var(--bg-hover)', border: '1px solid var(--border-default)' }}>
+                      <Image size={13} color="#7c3aed" style={{ flexShrink: 0 }} />
+                      <input
+                        className="input"
+                        style={{ flex: 1, fontSize: 11.5, padding: '4px 8px' }}
+                        placeholder="Optional image scene prompt (leave blank to auto-derive from written blog content)..."
+                        value={customImgPrompt}
+                        onChange={e => setCustomImgPrompt(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-ghost"
+                        onClick={() => handleRegenerateImage(activePost, customImgPrompt)}
+                        disabled={regenImgId === activePost.id}
+                      >
+                        {regenImgId === activePost.id ? <Loader2 size={11} className="spin" /> : <RefreshCw size={11} />}
+                        Apply Prompt
+                      </button>
+                    </div>
+                    {resolveBlogCoverSrc(activePost, imageNonce) && !(draftEdit.htmlContent || '').includes('/cover') && (
                       <img
-                        src={resolveBlogCoverSrc(activePost)}
+                        key={`modal-cover-${activePost.id}-${activePost.updatedAt || imageNonce}`}
+                        src={resolveBlogCoverSrc(activePost, imageNonce)}
                         alt={draftEdit.title}
                         style={{ width: '100%', maxHeight: 360, objectFit: 'cover', borderRadius: 12, marginBottom: 18, display: 'block', border: '1px solid var(--border-default)' }}
                       />
                     )}
-                    <div style={{ fontSize: 14.5, lineHeight: 1.75 }} dangerouslySetInnerHTML={{ __html: draftEdit.htmlContent }} />
+                    <div
+                      key={`article-body-${activePost.id}-${activePost.updatedAt || imageNonce}`}
+                      style={{ fontSize: 14.5, lineHeight: 1.75 }}
+                      dangerouslySetInnerHTML={{ __html: normalizeHtmlCoverSrc(draftEdit.htmlContent, activePost, imageNonce) }}
+                    />
                   </div>
                 )
+              )}
+
+              {socialTab !== 'ARTICLE' && (
+                <div
+                  style={{
+                    marginBottom: 14, padding: 12, borderRadius: 10,
+                    background: 'var(--bg-hover)', border: '1px solid var(--border-default)',
+                    display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap',
+                  }}
+                >
+                  {resolveBlogCoverSrc(activePost, imageNonce) ? (
+                    <img
+                      key={`share-cover-${activePost.id}-${activePost.updatedAt || imageNonce}`}
+                      src={resolveBlogCoverSrc(activePost, imageNonce)}
+                      alt={draftEdit.title}
+                      style={{ width: 150, height: 84, objectFit: 'cover', borderRadius: 8, border: '1px solid var(--border-default)', flexShrink: 0 }}
+                    />
+                  ) : (
+                    <div style={{ width: 150, height: 84, borderRadius: 8, border: '1px dashed var(--border-default)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, color: 'var(--text-secondary)', flexShrink: 0 }}>
+                      No Cover Image
+                    </div>
+                  )}
+                  <div style={{ flex: 1, minWidth: 220, display: 'flex', flexDirection: 'column', gap: 7 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <span>Share Asset &amp; Blog-Grounded Copy</span>
+                      {activePost.publicUrl && (
+                        <span style={{ fontSize: 10.5, fontWeight: 600, padding: '1px 7px', borderRadius: 99, background: 'rgba(34,197,94,0.12)', color: '#16a34a' }}>
+                          Link Preview (og:image) Ready
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                      Rewrite LinkedIn, Reddit &amp; WhatsApp directly from this blog article, and copy/attach the cover photo below.
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-solid"
+                        style={{ background: 'linear-gradient(135deg, #2563eb, #7c3aed)', color: '#fff', border: 'none' }}
+                        onClick={handleGenerateSocialFromBlog}
+                        disabled={generatingSocial}
+                      >
+                        {generatingSocial ? <Loader2 size={11} className="spin" /> : <Sparkles size={11} />}
+                        {generatingSocial ? 'Writing from Blog...' : 'Write LI / Reddit / WA from Blog'}
+                      </button>
+                      {resolveBlogCoverSrc(activePost, imageNonce) && (
+                        <>
+                          <button type="button" className="btn btn-xs btn-ghost" onClick={() => handleCopyCoverImage(activePost)} disabled={copyingImg}>
+                            {copyingImg ? <Loader2 size={11} className="spin" /> : <Copy size={11} />}
+                            Copy Image
+                          </button>
+                          <button type="button" className="btn btn-xs btn-ghost" onClick={() => handleDownloadCoverImage(activePost)}>
+                            <Download size={11} /> Download Image
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-ghost"
+                        onClick={() => handleRegenerateImage(activePost)}
+                        disabled={regenImgId === activePost.id}
+                      >
+                        {regenImgId === activePost.id ? <Loader2 size={11} className="spin" /> : <RefreshCw size={11} />}
+                        {resolveBlogCoverSrc(activePost, imageNonce) ? 'New Image' : 'Generate Image'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
               )}
 
               {socialTab === 'LINKEDIN' && (
@@ -806,15 +1131,15 @@ export const BlogStudioPage = () => {
                   <textarea className="input" rows={9} value={draftEdit.linkedinCopy} onChange={e => setDraftEdit(prev => ({ ...prev, linkedinCopy: e.target.value }))} />
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                      {activePost.publishResults?.LINKEDIN?.message || 'Ready to post to LinkedIn'}
+                      {activePost.publishResults?.LINKEDIN?.message || 'Ready to post with cover image & article link'}
                       {activePost.publishResults?.LINKEDIN?.url && (
                         <> · <a href={activePost.publishResults.LINKEDIN.url} target="_blank" rel="noreferrer">View Post</a></>
                       )}
                     </span>
-                    <div style={{ display: 'flex', gap: 8 }}>
-                      <button className="btn btn-sm btn-ghost" onClick={() => handleCopy(draftEdit.linkedinCopy, 'LinkedIn Text')}><Copy size={12} /> Copy</button>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button className="btn btn-sm btn-ghost" onClick={() => handleCopy(appendBlogUrl(draftEdit.linkedinCopy, activePost.publicUrl), 'LinkedIn Text + Link')}><Copy size={12} /> Copy Text + Link</button>
                       <button className="btn btn-sm btn-solid" style={{ background: '#7c3aed', color: '#fff', border: 'none' }} onClick={() => handleQueueSocialAutoPost(activePost, ['LINKEDIN'])}>
-                        <Bot size={12} /> Auto-Post via Extension
+                        <Bot size={12} /> Auto-Post with Image
                       </button>
                       <button className="btn btn-sm btn-solid" style={{ background: '#0a66c2', color: '#fff', border: 'none' }} onClick={() => shareLinkedIn(activePost, draftEdit.linkedinCopy)}>
                         <Share2 size={12} /> Open LinkedIn
@@ -830,13 +1155,13 @@ export const BlogStudioPage = () => {
                   <textarea className="input" rows={9} value={draftEdit.redditCopy} onChange={e => setDraftEdit(prev => ({ ...prev, redditCopy: e.target.value }))} />
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                      {activePost.publishResults?.REDDIT?.message || 'Ready to post to Reddit'}
+                      {activePost.publishResults?.REDDIT?.message || 'Ready to post to Reddit with article link'}
                       {activePost.publishResults?.REDDIT?.url && (
                         <> · <a href={activePost.publishResults.REDDIT.url} target="_blank" rel="noreferrer">View Post</a></>
                       )}
                     </span>
-                    <div style={{ display: 'flex', gap: 8 }}>
-                      <button className="btn btn-sm btn-ghost" onClick={() => handleCopy(`${draftEdit.redditTitle}\n\n${draftEdit.redditCopy}`, 'Reddit Text')}><Copy size={12} /> Copy</button>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button className="btn btn-sm btn-ghost" onClick={() => handleCopy(`${draftEdit.redditTitle}\n\n${appendBlogUrl(draftEdit.redditCopy, activePost.publicUrl)}`, 'Reddit Text + Link')}><Copy size={12} /> Copy Text + Link</button>
                       <button className="btn btn-sm btn-solid" style={{ background: '#7c3aed', color: '#fff', border: 'none' }} onClick={() => handleQueueSocialAutoPost(activePost, ['REDDIT'])}>
                         <Bot size={12} /> Auto-Post via Extension
                       </button>
@@ -851,11 +1176,16 @@ export const BlogStudioPage = () => {
               {socialTab === 'WHATSAPP' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <textarea className="input" rows={6} value={draftEdit.whatsappCopy} onChange={e => setDraftEdit(prev => ({ ...prev, whatsappCopy: e.target.value }))} />
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                    <button className="btn btn-sm btn-ghost" onClick={() => handleCopy(`${draftEdit.whatsappCopy}\n\n${activePost.publicUrl}`, 'WhatsApp Message')}><Copy size={12} /> Copy</button>
-                    <button className="btn btn-sm btn-solid" style={{ background: '#16a34a', color: '#fff', border: 'none' }} onClick={() => shareWhatsApp(activePost, draftEdit.whatsappCopy)}>
-                      <MessageCircle size={12} /> Send on WhatsApp
-                    </button>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                      Link includes OpenGraph cover image preview automatically, or click Copy Image to paste photo in WhatsApp Web.
+                    </span>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button className="btn btn-sm btn-ghost" onClick={() => handleCopy(appendBlogUrl(draftEdit.whatsappCopy, activePost.publicUrl), 'WhatsApp Message')}><Copy size={12} /> Copy Text + Link</button>
+                      <button className="btn btn-sm btn-solid" style={{ background: '#16a34a', color: '#fff', border: 'none' }} onClick={() => shareWhatsApp(activePost, draftEdit.whatsappCopy)}>
+                        <MessageCircle size={12} /> Send on WhatsApp
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}

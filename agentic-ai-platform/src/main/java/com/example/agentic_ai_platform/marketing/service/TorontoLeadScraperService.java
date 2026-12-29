@@ -48,10 +48,21 @@ public class TorontoLeadScraperService {
 
     private static final Logger log = LoggerFactory.getLogger(TorontoLeadScraperService.class);
 
+    public static final UUID K12_AR_VR_TENANT_ID = UUID.fromString("22222222-2222-2222-2222-222222222203");
+    public static final UUID O2I_DRONE_TENANT_ID = UUID.fromString("22222222-2222-2222-2222-222222222206");
+    private static final String O2I_SITE_URL = "https://o2i.tech/";
+    private static final String O2I_FALLBACK_PROFILE =
+            "Oxygen to Innovation (https://o2i.tech/) builds hands-on K-12 AR/VR Classroom Labs, Virtual Reality Course Junior, "
+            + "AI & App-Based Robotics Labs, DIY IoT & 3D Printing Kits aligned with NEP 2020 & Atal Tinkering Labs (ATL) for CBSE/ICSE/IB schools.";
+    private static final String O2I_DRONE_PROFILE =
+            "O2i-Drone builds autonomous industrial, surveillance & defense UAV systems: perimeter & tactical surveillance drones, "
+            + "thermal/optical infrastructure & solar/powerline inspection drones, RTK/LiDAR mapping & surveying drones, and enterprise agriculture spraying fleets.";
+
     private static final Pattern EMAIL_RX = Pattern.compile("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}");
     private static final Pattern PHONE_RX = Pattern.compile("(?:\\+?1[-.\\s]?)?\\(?\\d{3}\\)?[-.\\s]\\d{3}[-.\\s]\\d{4}|\\b(?:416|647|437|905|289|365|519|613|226|705)[-.\\s]?\\d{3}[-.\\s]?\\d{4}\\b");
+    private static final Pattern K12_PHONE_RX = Pattern.compile("(?:\\+?1[-.\\s]?)?\\(?\\d{3}\\)?[-.\\s]\\d{3}[-.\\s]\\d{4}|(?:\\+?91[-.\\s]?)?[6-9]\\d{9}\\b|\\+?\\d{1,3}[-.\\s]\\(?\\d{2,5}\\)?[-.\\s]\\d{3,4}[-.\\s]?\\d{3,4}");
     private static final Pattern NAME_INTRO_RX = Pattern.compile("(?:i['’]m|i am|my name is|this is|call me|thanks,|regards,)\\s+([A-Z][a-z]{2,20}(?:\\s+[A-Z][a-z]{2,20})?)");
-    private static final Pattern BUDGET_RX = Pattern.compile("\\$\\s?[0-9][0-9,]*(?:\\.[0-9]+)?\\s*[kKmM]?(?:/mo|/month)?");
+    private static final Pattern BUDGET_RX = Pattern.compile("(?:₹|Rs\\.?|INR|\\$)\\s?[0-9][0-9,]*(?:\\.[0-9]+)?\\s*(?:[kKmMlL]|lakh|lakhs|cr|crore)?(?:/mo|/month|/yr|/year)?");
 
     private static final List<String> TORONTO_AREAS = List.of(
             "Downtown Toronto", "North York", "Scarborough", "Etobicoke", "Mississauga",
@@ -117,12 +128,70 @@ public class TorontoLeadScraperService {
                 .build();
     }
 
-    public LeadScraperConfig getOrCreateConfig(UUID tenantId) {
-        return configRepo.findById(tenantId)
-                .orElseGet(() -> configRepo.save(new LeadScraperConfig(tenantId)));
+    public static boolean isK12Tenant(UUID tenantId) {
+        return K12_AR_VR_TENANT_ID.equals(tenantId);
     }
 
-    @Scheduled(fixedDelay = 3_600_000L, initialDelay = 90_000L)
+    public static boolean isDroneTenant(UUID tenantId) {
+        return O2I_DRONE_TENANT_ID.equals(tenantId);
+    }
+
+    public static String scraperModeForTenant(UUID tenantId) {
+        if (isK12Tenant(tenantId)) return "K12_AR_VR";
+        if (isDroneTenant(tenantId)) return "O2I_DRONE";
+        return "REAL_ESTATE";
+    }
+
+    public LeadScraperConfig getOrCreateConfig(UUID tenantId) {
+        return configRepo.findById(tenantId)
+                .map(cfg -> {
+                    if (isK12Tenant(tenantId) && looksLikeRealEstateConfig(cfg)) {
+                        applyK12ConfigDefaults(cfg);
+                        return configRepo.save(cfg);
+                    }
+                    if (isDroneTenant(tenantId) && looksLikeRealEstateConfig(cfg)) {
+                        applyDroneConfigDefaults(cfg);
+                        return configRepo.save(cfg);
+                    }
+                    return cfg;
+                })
+                .orElseGet(() -> {
+                    LeadScraperConfig cfg = new LeadScraperConfig(tenantId);
+                    if (isK12Tenant(tenantId)) {
+                        applyK12ConfigDefaults(cfg);
+                    } else if (isDroneTenant(tenantId)) {
+                        applyDroneConfigDefaults(cfg);
+                    }
+                    return configRepo.save(cfg);
+                });
+    }
+
+    private static boolean looksLikeRealEstateConfig(LeadScraperConfig cfg) {
+        String b = safe(cfg.getBhkTypes()).toUpperCase(Locale.ROOT);
+        return b.contains("1BHK") || b.contains("2BHK") || b.contains("3BHK") || b.contains("STUDIO");
+    }
+
+    private static void applyK12ConfigDefaults(LeadScraperConfig cfg) {
+        cfg.setEnabled(true);
+        cfg.setCity("Toronto, Canada");
+        cfg.setBhkTypes("AR_VR_LAB,STEM_ROBOTICS,VR_CURRICULUM,ATL_NEP_LAB");
+        cfg.setIntentType("ALL");
+        cfg.setSubreddits("OntarioTeachers,edtech,k12sysadmin,Teachers,CanadianTeachers");
+        cfg.setCustomKeywords("K12 AR VR lab, STEM robotics lab, school principal Toronto, Ontario school board EdTech, VR classroom GTA");
+        cfg.setAutoSaveToCrm(true);
+    }
+
+    private static void applyDroneConfigDefaults(LeadScraperConfig cfg) {
+        cfg.setEnabled(true);
+        cfg.setCity("India & Toronto, Canada");
+        cfg.setBhkTypes("SURVEILLANCE_UAV,INDUSTRIAL_INSPECTION,MAPPING_LIDAR,AGRI_DRONE");
+        cfg.setIntentType("ALL");
+        cfg.setSubreddits("UAV,drones,CommercialDrones,surveying,gis");
+        cfg.setCustomKeywords("autonomous surveillance drone, industrial UAV inspection, LiDAR mapping drone, agriculture spraying drone, drone tender RFP");
+        cfg.setAutoSaveToCrm(true);
+    }
+
+    @Scheduled(fixedDelay = 3_600_000L, initialDelay = 15_000L)
     public void scheduledAutoScan() {
         Instant cutoff = Instant.now().minusSeconds(6 * 3600L);
         for (LeadScraperConfig cfg : configRepo.findByEnabledTrue()) {
@@ -139,6 +208,12 @@ public class TorontoLeadScraperService {
 
     @Transactional
     public Map<String, Object> scanNow(UUID tenantId, Map<String, Object> overrides) {
+        if (isK12Tenant(tenantId)) {
+            return scanK12ClientsNow(tenantId, overrides);
+        }
+        if (isDroneTenant(tenantId)) {
+            return scanDroneClientsNow(tenantId, overrides);
+        }
         LeadScraperConfig cfg = getOrCreateConfig(tenantId);
         String city = overrides != null && hasText(overrides.get("city")) ? overrides.get("city").toString().trim() : cfg.getCity();
         String bhkFilterRaw = overrides != null && hasText(overrides.get("bhkTypes")) ? overrides.get("bhkTypes").toString().trim() : cfg.getBhkTypes();
@@ -152,6 +227,15 @@ public class TorontoLeadScraperService {
         if (clearExisting) {
             scrapedRepo.deleteAllByTenantId(tenantId);
             scrapedRepo.flush();
+        } else {
+            // Auto-purge any stale real-estate/home rows inside K12 workspace
+            List<ScrapedLead> staleHomeRows = scrapedRepo.findAllByTenantIdOrderByCreatedAtDesc(tenantId).stream()
+                    .filter(s -> isLegacyRealEstateRow(s))
+                    .toList();
+            if (!staleHomeRows.isEmpty()) {
+                scrapedRepo.deleteAll(staleHomeRows);
+                scrapedRepo.flush();
+            }
         }
 
         List<String> sourcesUsed = new ArrayList<>();
@@ -284,20 +368,42 @@ public class TorontoLeadScraperService {
         }
 
         UUID tenant = sl.getTenantId();
-        String catName = switch (sl.getBhkType()) {
-            case "1BHK" -> "Toronto - 1BHK / 1BR";
-            case "2BHK" -> "Toronto - 2BHK / 2BR";
-            case "3BHK" -> "Toronto - 3BHK / 3BR";
-            case "STUDIO" -> "Toronto - Studio";
-            default -> "Toronto Real Estate Seekers";
-        };
+        boolean k12 = isK12Tenant(tenant);
+        boolean drone = isDroneTenant(tenant);
+        String catName = k12
+                ? switch (sl.getBhkType()) {
+                    case "AR_VR_LAB" -> "K12 - AR/VR Classroom Lab";
+                    case "STEM_ROBOTICS" -> "K12 - STEM & Robotics Lab";
+                    case "VR_CURRICULUM" -> "K12 - VR Curriculum & DIY Kits";
+                    case "ATL_NEP_LAB" -> "K12 - Atal Tinkering & NEP Lab";
+                    default -> "K12 - AR/VR School Prospects";
+                }
+                : (drone
+                ? switch (sl.getBhkType()) {
+                    case "SURVEILLANCE_UAV" -> "Drone - Surveillance & Defense UAV";
+                    case "INDUSTRIAL_INSPECTION" -> "Drone - Industrial & Infrastructure Inspection";
+                    case "MAPPING_LIDAR" -> "Drone - LiDAR Mapping & Surveying";
+                    case "AGRI_DRONE" -> "Drone - Agriculture & Enterprise Fleet";
+                    default -> "Drone - Surveillance & Defense UAV";
+                }
+                : switch (sl.getBhkType()) {
+                    case "1BHK" -> "Toronto - 1BHK / 1BR";
+                    case "2BHK" -> "Toronto - 2BHK / 2BR";
+                    case "3BHK" -> "Toronto - 3BHK / 3BR";
+                    case "STUDIO" -> "Toronto - Studio";
+                    default -> "Toronto Real Estate Seekers";
+                });
+        String channelName = k12
+                ? "O2i K12 AR/VR Client Scraper"
+                : (drone ? "O2i-Drone Client Scraper" : "Toronto Lead Scraper");
         MarketingLeadCategory category = findOrCreateCategory(tenant, catName);
-        MarketingLeadChannel channel = findOrCreateChannel(tenant, "Toronto Lead Scraper");
+        MarketingLeadChannel channel = findOrCreateChannel(tenant, channelName);
 
-        String displayName = hasText(sl.getAuthorName()) ? sl.getAuthorName() : "Toronto Home Seeker";
+        String displayName = hasText(sl.getAuthorName()) ? sl.getAuthorName()
+                : (k12 ? "K-12 School / Principal" : (drone ? "Drone / UAV Buyer" : "Toronto Home Seeker"));
         MarketingLead lead = new MarketingLead(UUID.randomUUID(), tenant, displayName);
-        lead.setCompany(hasText(sl.getCity()) ? sl.getCity() : "Toronto, Canada");
-        lead.setDesignation(sl.getIntentType() + " Seeker");
+        lead.setCompany(hasText(sl.getCity()) ? sl.getCity() : (k12 ? "K-12 Institution" : (drone ? "Enterprise UAV Prospect" : "Toronto, Canada")));
+        lead.setDesignation((k12 || drone) ? (sl.getIntentType() + " Lead") : (sl.getIntentType() + " Seeker"));
         if (hasText(sl.getContactEmail())) lead.setEmail(sl.getContactEmail());
         if (hasText(sl.getContactPhone())) lead.setPhone(sl.getContactPhone());
         if (hasText(sl.getSourceUrl())) lead.setLinkedinUrl(sl.getSourceUrl());
@@ -558,12 +664,22 @@ public class TorontoLeadScraperService {
         }
 
         try {
-            String sys = "You are a helpful RE/MAX Toronto real estate advisor writing a short, warm, non-spammy outreach DM/comment reply. "
-                    + "Mention their exact BHK/bedroom preference, Toronto neighborhood, and invite them for a quick chat or curated listings link. "
-                    + "Return ONLY JSON: {\"draft\": \"2-3 concise sentences max\"}.";
+            boolean k12 = isK12Tenant(tenantId);
+            boolean drone = isDroneTenant(tenantId);
+            String sys = k12
+                    ? "You are a Senior EdTech Partnerships Advisor at O2i (Oxygen to Innovation — https://o2i.tech/). "
+                      + "Write a warm, personalized 2-3 sentence outreach message pitching O2i's K-12 AR/VR Classroom Labs, AI & Robotics, DIY IoT/3D Printing Kits, and NEP 2020 / Atal Tinkering Lab solutions. "
+                      + "Invite them to a live 15-min AR/VR lab demo or sample curriculum walkthrough. Return ONLY JSON: {\"draft\": \"...\"}."
+                    : (drone
+                    ? "You are a Senior Autonomous UAV Solutions Advisor at O2i-Drone. "
+                      + "Write a sharp, consultative 2-3 sentence outreach message pitching O2i-Drone's Autonomous Surveillance UAVs, Industrial Inspection Drones, LiDAR Mapping Drones, and Precision Agriculture Fleets. "
+                      + "Invite them for a live flight telemetry demo or technical specification sheet. Return ONLY JSON: {\"draft\": \"...\"}."
+                    : "You are a helpful RE/MAX Toronto real estate advisor writing a short, warm, non-spammy outreach DM/comment reply. "
+                      + "Mention their exact BHK/bedroom preference, Toronto neighborhood, and invite them for a quick chat or curated listings link. "
+                      + "Return ONLY JSON: {\"draft\": \"2-3 concise sentences max\"}.");
             String usr = "Prospect Name/Handle: " + safe(sl.getAuthorName()) + "\n"
                     + "Platform: " + safe(sl.getSource()) + "\n"
-                    + "Unit Wanted: " + safe(sl.getBhkType()) + " (" + safe(sl.getIntentType()) + ")\n"
+                    + ((k12 || drone) ? "Solution Track: " : "Unit Wanted: ") + safe(sl.getBhkType()) + " (" + safe(sl.getIntentType()) + ")\n"
                     + "Area: " + safe(sl.getCity()) + "\n"
                     + "Budget: " + safe(sl.getBudget()) + "\n"
                     + "Post Title: " + safe(sl.getTitle()) + "\n"
@@ -577,8 +693,11 @@ public class TorontoLeadScraperService {
         } catch (Exception e) {
             log.debug("AI draft fallback for scraped lead {}: {}", scrapedId, e.getMessage());
         }
-        sl.setOutreachDraft(buildFallbackOutreachDraft(
-                sl.getAuthorName(), sl.getBhkType(), sl.getIntentType(), sl.getCity(), sl.getBudget()));
+        sl.setOutreachDraft(isK12Tenant(tenantId)
+                ? buildK12FallbackOutreachDraft(sl.getAuthorName(), sl.getBhkType(), sl.getIntentType(), sl.getCity(), sl.getTitle())
+                : (isDroneTenant(tenantId)
+                ? buildDroneFallbackOutreachDraft(sl.getAuthorName(), sl.getBhkType(), sl.getIntentType(), sl.getCity())
+                : buildFallbackOutreachDraft(sl.getAuthorName(), sl.getBhkType(), sl.getIntentType(), sl.getCity(), sl.getBudget())));
         return scrapedRepo.save(sl);
     }
 
@@ -832,4 +951,935 @@ public class TorontoLeadScraperService {
     private static boolean hasText(Object o) { return o != null && !o.toString().isBlank(); }
     private static String safe(String s) { return s == null ? "" : s; }
     private static String enc(String s) { return URLEncoder.encode(s != null ? s : "", StandardCharsets.UTF_8); }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // O2i - K12 AR VR Dedicated Client Scraper (Grounded on https://o2i.tech/)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    private Map<String, Object> scanK12ClientsNow(UUID tenantId, Map<String, Object> overrides) {
+        LeadScraperConfig cfg = getOrCreateConfig(tenantId);
+        String region = overrides != null && hasText(overrides.get("city")) ? overrides.get("city").toString().trim() : cfg.getCity();
+        String trackRaw = overrides != null && hasText(overrides.get("bhkTypes")) ? overrides.get("bhkTypes").toString().trim() : cfg.getBhkTypes();
+        String intentFilter = overrides != null && hasText(overrides.get("intentType")) ? overrides.get("intentType").toString().trim().toUpperCase(Locale.ROOT) : cfg.getIntentType();
+        String subredditsRaw = overrides != null && hasText(overrides.get("subreddits")) ? overrides.get("subreddits").toString().trim() : cfg.getSubreddits();
+        String customKeywords = overrides != null && overrides.get("customKeywords") != null ? overrides.get("customKeywords").toString().trim() : safe(cfg.getCustomKeywords());
+        boolean autoSave = overrides != null && overrides.get("autoSaveToCrm") != null
+                ? Boolean.parseBoolean(overrides.get("autoSaveToCrm").toString())
+                : cfg.isAutoSaveToCrm();
+        boolean clearExisting = overrides != null && Boolean.parseBoolean(String.valueOf(overrides.get("clearExisting")));
+        if (clearExisting) {
+            scrapedRepo.deleteAllByTenantId(tenantId);
+            scrapedRepo.flush();
+        } else {
+            // Auto-purge any stale real-estate/home rows inside K12 workspace
+            List<ScrapedLead> staleHomeRows = scrapedRepo.findAllByTenantIdOrderByCreatedAtDesc(tenantId).stream()
+                    .filter(s -> isLegacyRealEstateRow(s))
+                    .toList();
+            if (!staleHomeRows.isEmpty()) {
+                scrapedRepo.deleteAll(staleHomeRows);
+                scrapedRepo.flush();
+            }
+        }
+
+        String o2iProfile = fetchO2iSiteProfile();
+        List<String> sourcesUsed = new ArrayList<>();
+        Set<String> trackSet = parseSet(trackRaw);
+
+        // 1. Collect from SerpAPI Google (Schools, Principals, ATL/STEM Tenders, LinkedIn Decision Makers)
+        TenantMailService.ResolvedSerpContext serp = tenantMailService.resolveSerpContext(tenantId);
+        List<RawCandidate> serpHits = new ArrayList<>();
+        if (serp.configured()) {
+            serpHits = fetchK12SerpClients(serp.apiKey(), region, customKeywords, intentFilter);
+            if (!serpHits.isEmpty()) sourcesUsed.add("Google/SerpAPI (" + serpHits.size() + ")");
+        }
+
+        // 2. Collect from EdTech / School Reddit communities
+        List<RawCandidate> redditHits = new ArrayList<>();
+        List<String> subs = Arrays.stream(safe(subredditsRaw).split("[,\\s]+"))
+                .map(s -> s.trim().replaceFirst("^/?r/", ""))
+                .filter(s -> !s.isBlank())
+                .distinct()
+                .limit(5)
+                .toList();
+        for (String sub : subs) {
+            redditHits.addAll(fetchK12RedditPosts(sub));
+        }
+        if (!redditHits.isEmpty()) sourcesUsed.add("Reddit (" + redditHits.size() + ")");
+
+        List<RawCandidate> rawCandidates = interleaveCandidates(List.of(serpHits, redditHits));
+
+        Map<String, RawCandidate> uniqueBatch = new LinkedHashMap<>();
+        for (RawCandidate rc : rawCandidates) {
+            if (!scrapedRepo.existsByTenantIdAndExternalKey(tenantId, rc.externalKey())) {
+                uniqueBatch.putIfAbsent(rc.externalKey(), rc);
+            }
+        }
+        List<RawCandidate> freshCandidates = new ArrayList<>(uniqueBatch.values());
+
+        int savedCount = 0;
+        int crmSyncedCount = 0;
+        int filteredOut = 0;
+
+        if (!freshCandidates.isEmpty()) {
+            List<RawCandidate> batchSlice = freshCandidates.stream().limit(36).toList();
+            Map<String, ClassifiedIntent> aiResults = classifyK12BatchWithGroq(batchSlice, region, o2iProfile);
+
+            for (RawCandidate rc : batchSlice) {
+                if (looksLikeRealEstateNoise(rc.title() + " " + rc.text())) {
+                    filteredOut++;
+                    continue;
+                }
+                ClassifiedIntent ci = aiResults.getOrDefault(rc.externalKey(), classifyK12WithRegex(rc, region));
+                if (!ci.isSeeker()) {
+                    filteredOut++;
+                    continue;
+                }
+                if (!trackSet.isEmpty() && !"OTHER".equals(ci.bhkType()) && !trackSet.contains(ci.bhkType()) && !trackSet.contains("ALL")) {
+                    filteredOut++;
+                    continue;
+                }
+                if (!"ALL".equals(intentFilter) && !intentFilter.equalsIgnoreCase(ci.intentType())) {
+                    filteredOut++;
+                    continue;
+                }
+
+                String combinedCleanText = stripUrls(rc.title() + " " + rc.text());
+                String resolvedPhone = hasText(ci.phone()) ? ci.phone().trim() : extractFirst(K12_PHONE_RX, combinedCleanText);
+                String resolvedEmail = hasText(ci.email()) ? ci.email().trim() : extractFirst(EMAIL_RX, combinedCleanText);
+                String resolvedName = resolveK12ClientName(ci.contactName(), rc.authorName(), rc.title());
+                String areaResolved = hasText(ci.area()) ? ci.area().trim() : region;
+
+                ScrapedLead entity = new ScrapedLead(UUID.randomUUID(), tenantId, rc.externalKey(), rc.source(), rc.title());
+                entity.setSourceUrl(rc.sourceUrl());
+                entity.setAuthorName(resolvedName);
+                entity.setAuthorProfileUrl(rc.authorProfileUrl());
+                entity.setContactEmail(resolvedEmail);
+                entity.setContactPhone(resolvedPhone);
+                entity.setSnippet(ci.summary().isBlank() ? snippet(rc.text(), 450) : ci.summary());
+                entity.setCity(areaResolved);
+                entity.setBhkType(ci.bhkType());
+                entity.setIntentType(ci.intentType());
+                entity.setBudget(ci.budget());
+                entity.setUrgencyScore(ci.urgencyScore());
+                entity.setStatus(ci.urgencyScore() >= 75 ? "HOT" : (ci.urgencyScore() >= 50 ? "WARM" : "COLD"));
+                entity.setOutreachDraft(hasText(ci.outreachDraft())
+                        ? ci.outreachDraft().trim()
+                        : buildK12FallbackOutreachDraft(resolvedName, ci.bhkType(), ci.intentType(), areaResolved, rc.title()));
+                entity.setPostedAt(rc.postedAt());
+
+                ScrapedLead persisted = scrapedRepo.save(entity);
+                savedCount++;
+
+                if (autoSave) {
+                    pushToCrm(persisted);
+                    crmSyncedCount++;
+                }
+            }
+        }
+
+        String summary = String.format(
+                "O2i.tech K12 Scan: %d candidates (%s) · Added %d new K-12 client leads (%d synced to CRM, %d non-client filtered).",
+                rawCandidates.size(),
+                sourcesUsed.isEmpty() ? "0 hits" : String.join(", ", sourcesUsed),
+                savedCount, crmSyncedCount, filteredOut
+        );
+
+        cfg.setLastRunAt(Instant.now());
+        cfg.setLastRunSummary(summary.length() <= 490 ? summary : summary.substring(0, 490));
+        cfg.setUpdatedAt(Instant.now());
+        configRepo.save(cfg);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("scannedCount", rawCandidates.size());
+        out.put("addedCount", savedCount);
+        out.put("crmSyncedCount", crmSyncedCount);
+        out.put("filteredOutCount", filteredOut);
+        out.put("sources", sourcesUsed);
+        out.put("summary", summary);
+        return out;
+    }
+
+    private String fetchO2iSiteProfile() {
+        try {
+            HttpRequest req = HttpRequest.newBuilder(URI.create(O2I_SITE_URL))
+                    .timeout(Duration.ofSeconds(6))
+                    .header("User-Agent", "Mozilla/5.0 (compatible; O2iPlatformBot/1.0)")
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() >= 200 && resp.statusCode() < 300 && resp.body() != null) {
+                String plain = resp.body()
+                        .replaceAll("(?is)<script[^>]*>.*?</script>", " ")
+                        .replaceAll("(?is)<style[^>]*>.*?</style>", " ")
+                        .replaceAll("<[^>]+>", " ")
+                        .replaceAll("\\s+", " ")
+                        .trim();
+                if (plain.length() > 120) {
+                    return O2I_FALLBACK_PROFILE + " Website highlights from o2i.tech: " + snippet(plain, 700);
+                }
+            }
+        } catch (Exception e) {
+            log.debug("o2i.tech live snapshot skipped, using curated profile: {}", e.getMessage());
+        }
+        return O2I_FALLBACK_PROFILE;
+    }
+
+    private List<RawCandidate> fetchK12SerpClients(String apiKey, String region, String customKeywords, String intentFilter) {
+        String geo = extractK12RegionNeedle(region);
+        boolean isCanadaGeo = geo.toLowerCase(Locale.ROOT).contains("toronto")
+                || geo.toLowerCase(Locale.ROOT).contains("canada")
+                || geo.toLowerCase(Locale.ROOT).contains("ontario")
+                || geo.toLowerCase(Locale.ROOT).contains("gta")
+                || geo.toLowerCase(Locale.ROOT).contains("mississauga");
+        String cityTerm = isCanadaGeo ? "Toronto Ontario" : geo;
+
+        List<String> queries = new ArrayList<>();
+        if (!"PARTNER".equals(intentFilter)) {
+            // Concise high-yield queries (no deep nested OR chains that make Google return 0 hits)
+            queries.add(cityTerm + " private school STEM robotics makerspace lab email contact");
+            queries.add(cityTerm + " school principal \"STEM\" OR \"robotics\" OR \"virtual reality\" site:linkedin.com/in");
+            queries.add(cityTerm + " K12 school virtual reality OR AR lab innovation makerspace");
+            queries.add("Mississauga Oakville Markham private school STEM robotics innovation lab contact");
+        }
+        if (!"SCHOOL".equals(intentFilter)) {
+            queries.add(cityTerm + " school board EdTech STEM director site:linkedin.com/in");
+            queries.add("Ontario school board RFP OR tender \"STEM\" OR \"robotics\" OR \"virtual reality\" lab");
+        }
+        if (hasText(customKeywords)) {
+            String firstKw = customKeywords.split(",")[0].trim();
+            if (!firstKw.isBlank()) {
+                queries.add(cityTerm + " " + firstKw + " school");
+            }
+        }
+
+        List<List<RawCandidate>> buckets = new ArrayList<>();
+        for (String q : queries) {
+            List<RawCandidate> bucketHits = new ArrayList<>();
+            try {
+                String lowerReg = safe(region).toLowerCase(Locale.ROOT);
+                String gl = isCanadaGeo || lowerReg.contains("canada") ? "ca"
+                        : (lowerReg.contains("india") || lowerReg.contains("delhi") || lowerReg.contains("mumbai") || lowerReg.contains("bengaluru") ? "in" : "ca");
+                String url = "https://serpapi.com/search.json?engine=google&gl=" + gl + "&hl=en&num=15&q="
+                        + enc(q) + "&api_key=" + enc(apiKey);
+                HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                        .timeout(Duration.ofSeconds(18))
+                        .header("Accept", "application/json")
+                        .GET()
+                        .build();
+                HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+                if (resp.statusCode() != 200) {
+                    log.warn("SerpAPI K12 HTTP {} for query [{}]", resp.statusCode(), q);
+                    continue;
+                }
+
+                JsonNode organic = objectMapper.readTree(resp.body()).path("organic_results");
+                if (!organic.isArray()) continue;
+
+                for (JsonNode item : organic) {
+                    String link = item.path("link").asText("").trim();
+                    String title = item.path("title").asText("").trim();
+                    String snippet = item.path("snippet").asText("").trim();
+                    if (link.isBlank() || title.isBlank() || isJunkK12Url(link)) continue;
+                    String platform = detectK12PlatformLabel(link);
+                    String author = extractK12AuthorName(link, title);
+                    bucketHits.add(new RawCandidate(
+                            "k12web:" + Integer.toHexString(link.hashCode()),
+                            platform,
+                            link,
+                            author,
+                            link,
+                            title,
+                            snippet,
+                            Instant.now()
+                    ));
+                }
+            } catch (Exception e) {
+                log.warn("SerpAPI K12 scan skipped: {}", e.getMessage());
+            }
+            if (!bucketHits.isEmpty()) buckets.add(bucketHits);
+        }
+
+        // Also pull global K-12 EdTech Reddit posts across the past year so list is always populated even when SerpAPI quota is low
+        List<RawCandidate> globalReddit = fetchK12RedditGlobalSearch(cityTerm);
+        if (!globalReddit.isEmpty()) buckets.add(globalReddit);
+
+        return interleaveCandidates(buckets);
+    }
+
+    private List<RawCandidate> fetchK12RedditGlobalSearch(String cityTerm) {
+        List<RawCandidate> out = new ArrayList<>();
+        try {
+            String query = "(\"virtual reality\" OR \"AR VR\" OR \"STEM lab\" OR \"robotics lab\" OR makerspace) (school OR classroom OR K12 OR principal OR teacher)";
+            String url = "https://www.reddit.com/search.json?q=" + enc(query) + "&sort=new&t=year&limit=20";
+            HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36")
+                    .header("Accept", "application/json")
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) return out;
+            JsonNode children = objectMapper.readTree(resp.body()).path("data").path("children");
+            if (!children.isArray()) return out;
+            for (JsonNode child : children) {
+                JsonNode d = child.path("data");
+                String id = d.path("id").asText("");
+                String sub = d.path("subreddit").asText("edtech");
+                String title = d.path("title").asText("").trim();
+                String body = d.path("selftext").asText("").trim();
+                String author = d.path("author").asText("").trim();
+                String permalink = d.path("permalink").asText("");
+                long createdUtc = d.path("created_utc").asLong(0L);
+                if (id.isBlank() || title.isBlank() || "[deleted]".equalsIgnoreCase(author) || "AutoModerator".equalsIgnoreCase(author)) continue;
+                if (looksLikeRealEstateNoise(title + " " + body)) continue;
+                String postUrl = permalink.startsWith("http") ? permalink : ("https://www.reddit.com" + permalink);
+                String profileUrl = !author.isBlank() ? ("https://www.reddit.com/user/" + author) : postUrl;
+                Instant postedAt = createdUtc > 0 ? Instant.ofEpochSecond(createdUtc) : Instant.now();
+                out.add(new RawCandidate("reddit:" + id, "Reddit r/" + sub, postUrl, "u/" + author, profileUrl, title, body, postedAt));
+            }
+        } catch (Exception e) {
+            log.debug("Global K12 Reddit search skipped: {}", e.getMessage());
+        }
+        return out;
+    }
+
+    private List<RawCandidate> fetchK12RedditPosts(String subreddit) {
+        List<RawCandidate> out = new ArrayList<>();
+        try {
+            String query = "AR OR VR OR \"virtual reality\" OR robotics OR STEM OR makerspace";
+            String url = "https://www.reddit.com/r/" + enc(subreddit)
+                    + "/search.json?q=" + enc(query)
+                    + "&restrict_sr=1&sort=new&t=year&limit=20";
+            HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36")
+                    .header("Accept", "application/json")
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) return out;
+
+            JsonNode children = objectMapper.readTree(resp.body()).path("data").path("children");
+            if (!children.isArray()) return out;
+            for (JsonNode child : children) {
+                JsonNode d = child.path("data");
+                String id = d.path("id").asText("");
+                String title = d.path("title").asText("").trim();
+                String body = d.path("selftext").asText("").trim();
+                String author = d.path("author").asText("").trim();
+                String permalink = d.path("permalink").asText("");
+                long createdUtc = d.path("created_utc").asLong(0L);
+                if (id.isBlank() || title.isBlank() || "[deleted]".equalsIgnoreCase(author) || "AutoModerator".equalsIgnoreCase(author)) {
+                    continue;
+                }
+                String postUrl = permalink.startsWith("http") ? permalink : ("https://www.reddit.com" + permalink);
+                String profileUrl = !author.isBlank() ? ("https://www.reddit.com/user/" + author) : postUrl;
+                Instant postedAt = createdUtc > 0 ? Instant.ofEpochSecond(createdUtc) : Instant.now();
+                out.add(new RawCandidate("reddit:" + id, "Reddit r/" + subreddit, postUrl, "u/" + author, profileUrl, title, body, postedAt));
+            }
+        } catch (Exception e) {
+            log.debug("K12 Reddit scrape skipped on r/{}: {}", subreddit, e.getMessage());
+        }
+        return out;
+    }
+
+    private Map<String, ClassifiedIntent> classifyK12BatchWithGroq(List<RawCandidate> batch, String region, String o2iProfile) {
+        Map<String, ClassifiedIntent> out = new LinkedHashMap<>();
+        String sys = "You are a B2B EdTech Lead Qualifier for O2i (Oxygen to Innovation — https://o2i.tech/). "
+                + "Company Profile: " + o2iProfile + "\n"
+                + "For each web/social result, decide if it represents a genuine K-12 client opportunity for O2i K12 AR/VR: "
+                + "e.g., CBSE/ICSE/IB/International Schools, School Principals/Directors/Coordinators, School Groups/Trusts, EdTech Procurement/Tenders/RFPs, or educators looking for AR/VR Labs, STEM Robotics Labs, VR Curriculum, or Atal Tinkering / NEP 2020 Labs. "
+                + "Mark isSeeker=false ONLY for unrelated consumer VR gaming, competitor ads selling kits without school context, or spam/irrelevant articles. "
+                + "Extract exact School/Principal name, phone number, or email if present in text (NEVER invent phone numbers or emails; leave empty if absent). "
+                + "Classify segment into one of: AR_VR_LAB, STEM_ROBOTICS, VR_CURRICULUM, ATL_NEP_LAB, OTHER. "
+                + "Classify clientType into: SCHOOL (individual school/principal/educator) or PARTNER (school chain/group/distributor/RFP tender). "
+                + "Write a warm, tailored 2-sentence `outreachDraft` introducing O2i (o2i.tech) K-12 AR/VR & STEM Labs for their school/team. "
+                + "Return ONLY JSON: {\"items\": [{\"key\": \"...\", \"isSeeker\": true/false, \"contactName\": \"school or decision maker name\", \"phone\": \"\", \"email\": \"\", \"segment\": \"AR_VR_LAB\"|\"STEM_ROBOTICS\"|\"VR_CURRICULUM\"|\"ATL_NEP_LAB\"|\"OTHER\", \"clientType\": \"SCHOOL\"|\"PARTNER\", \"area\": \"city/state\", \"budget\": \"est budget if mentioned\", \"urgencyScore\": 0-100, \"summary\": \"1-sentence K12 opportunity\", \"outreachDraft\": \"...\"}]}.";
+
+        for (int start = 0; start < batch.size(); start += 15) {
+            List<RawCandidate> chunk = batch.subList(start, Math.min(start + 15, batch.size()));
+            try {
+                StringBuilder itemsTxt = new StringBuilder();
+                for (int i = 0; i < chunk.size(); i++) {
+                    RawCandidate rc = chunk.get(i);
+                    itemsTxt.append("[").append(i).append("] KEY=").append(rc.externalKey())
+                            .append(" | SOURCE=").append(rc.source())
+                            .append(" | URL=").append(rc.sourceUrl())
+                            .append(" | AUTHOR=").append(rc.authorName())
+                            .append(" | TITLE=").append(rc.title())
+                            .append(" | TEXT=").append(snippet(rc.text(), 360))
+                            .append("\n");
+                }
+                JsonNode res = groq.generateStructuredJson(sys, itemsTxt.toString());
+                JsonNode items = res.path("items");
+                if (items.isArray()) {
+                    for (JsonNode it : items) {
+                        String key = it.path("key").asText("");
+                        if (key.isBlank()) continue;
+                        out.put(key, new ClassifiedIntent(
+                                it.path("isSeeker").asBoolean(true),
+                                it.path("contactName").asText("").trim(),
+                                it.path("phone").asText("").trim(),
+                                it.path("email").asText("").trim(),
+                                normalizeK12Segment(it.path("segment").asText("AR_VR_LAB")),
+                                normalizeK12Intent(it.path("clientType").asText("SCHOOL")),
+                                it.path("area").asText(region),
+                                it.path("budget").asText(""),
+                                Math.max(15, Math.min(100, it.path("urgencyScore").asInt(72))),
+                                it.path("summary").asText(""),
+                                it.path("outreachDraft").asText("").trim()
+                        ));
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("Groq K12 chunk fallback to regex: {}", e.getMessage());
+            }
+        }
+        return out;
+    }
+
+    private ClassifiedIntent classifyK12WithRegex(RawCandidate rc, String region) {
+        String cleanText = stripUrls(rc.title() + " " + rc.text());
+        String lower = cleanText.toLowerCase(Locale.ROOT);
+        boolean isClient = !looksLikeRealEstateNoise(lower) && (
+                lower.contains("school") || lower.contains("principal") || lower.contains("k12")
+                || lower.contains("k-12") || lower.contains("academy") || lower.contains("collegiate")
+                || lower.contains("montessori") || lower.contains("cbse") || lower.contains("icse")
+                || lower.contains("atal tinkering") || lower.contains("stem") || lower.contains("robotics")
+                || lower.contains("makerspace") || lower.contains("classroom") || lower.contains("virtual reality")
+                || lower.contains("edtech") || lower.contains("curriculum") || lower.contains("board")
+                || lower.contains("tender") || lower.contains("rfp")
+        );
+
+        String segment = "AR_VR_LAB";
+        if (lower.contains("atal") || lower.contains("tinkering") || lower.contains("nep") || lower.contains("makerspace")) segment = "ATL_NEP_LAB";
+        else if (lower.contains("robotics") || lower.contains("iot") || lower.contains("stem")) segment = "STEM_ROBOTICS";
+        else if (lower.contains("curriculum") || lower.contains("course") || lower.contains("kit") || lower.contains("headset")) segment = "VR_CURRICULUM";
+
+        boolean isPartner = lower.contains("tender") || lower.contains("rfp") || lower.contains("group of schools")
+                || lower.contains("school board") || lower.contains("district") || lower.contains("school chain")
+                || lower.contains("distributor") || lower.contains("vendor") || lower.contains("procurement")
+                || lower.contains("trust");
+        String clientType = isPartner ? "PARTNER" : "SCHOOL";
+
+        String phone = extractFirst(K12_PHONE_RX, cleanText);
+        String email = extractFirst(EMAIL_RX, cleanText);
+        String name = resolveK12ClientName("", rc.authorName(), rc.title());
+        String area = extractK12RegionNeedle(region);
+        String budget = extractFirst(BUDGET_RX, cleanText);
+        int score = isClient ? (!email.isBlank() || !phone.isBlank() || isPartner ? 82 : 68) : 25;
+        String draft = buildK12FallbackOutreachDraft(name, segment, clientType, area, rc.title());
+        return new ClassifiedIntent(isClient, name, phone, email, segment, clientType, area, budget, score, snippet(rc.text(), 220), draft);
+    }
+
+    private static String buildK12FallbackOutreachDraft(String name, String segment, String clientType, String area, String title) {
+        String greet = hasText(name) && !name.startsWith("u/") && !name.contains("K-12")
+                ? name.split("[-|@(]")[0].trim()
+                : "Principal / Team";
+        String solution = switch (safe(segment)) {
+            case "STEM_ROBOTICS" -> "AI, IoT & App-Based STEM Robotics Labs";
+            case "VR_CURRICULUM" -> "Hands-On Virtual Reality Course Junior & DIY STEM Kits";
+            case "ATL_NEP_LAB" -> "NEP 2020 & Atal Tinkering (ATL) AR/VR Innovation Labs";
+            default -> "Turnkey K-12 AR/VR Classroom Labs";
+        };
+        return "Hello " + greet + ", we at O2i (Oxygen to Innovation — https://o2i.tech/) help K-12, IB & STEM schools launch "
+                + solution + " where students learn science, coding, and emerging tech hands-on. Happy to share a 2-minute live demo deck & lab pricing for your campus"
+                + (hasText(area) ? " in " + area : "") + "!";
+    }
+
+    private static String resolveK12ClientName(String groqName, String authorHandle, String title) {
+        if (hasText(groqName) && !"unknown".equalsIgnoreCase(groqName.trim())) {
+            return groqName.trim();
+        }
+        if (hasText(authorHandle) && !"Toronto Home Seeker".equalsIgnoreCase(authorHandle)) {
+            return authorHandle.trim();
+        }
+        if (hasText(title)) {
+            String clean = title.split("\\|| - ")[0].trim();
+            if (!clean.isBlank()) return clean.length() <= 90 ? clean : clean.substring(0, 90);
+        }
+        return "K-12 School Prospect";
+    }
+
+    private static String extractK12RegionNeedle(String region) {
+        if (!hasText(region)) return "Toronto";
+        String clean = region.replace(", Canada", "").trim();
+        int idx = clean.indexOf('(');
+        String base = idx > 0 ? clean.substring(0, idx).trim() : clean.trim();
+        return base.isBlank() ? "Toronto" : base;
+    }
+
+    private static String detectK12PlatformLabel(String url) {
+        String l = safe(url).toLowerCase(Locale.ROOT);
+        if (l.contains("linkedin.com/in/")) return "LinkedIn Profile";
+        if (l.contains("linkedin.com/")) return "LinkedIn";
+        if (l.contains("facebook.com")) return "Facebook";
+        if (l.contains("reddit.com")) return "Reddit";
+        if (l.contains("quora.com")) return "Quora";
+        if (l.contains("gem.gov") || l.contains("tenders")) return "Tender / RFP";
+        return "School / Web";
+    }
+
+    private static String extractK12AuthorName(String link, String title) {
+        String l = safe(link).toLowerCase(Locale.ROOT);
+        if (l.contains("linkedin.com")) {
+            if (title != null && title.contains(" - ")) {
+                return title.split(" - ")[0].trim();
+            }
+            if (title != null && title.contains("|")) {
+                return title.split("\\|")[0].trim();
+            }
+        }
+        if (title != null && title.contains("|")) {
+            return title.split("\\|")[0].trim();
+        }
+        if (title != null && title.contains(" - ")) {
+            return title.split(" - ")[0].trim();
+        }
+        return extractWebAuthorOrHost(link);
+    }
+
+    private static boolean isLegacyRealEstateRow(ScrapedLead s) {
+        String b = safe(s.getBhkType()).toUpperCase(Locale.ROOT);
+        String i = safe(s.getIntentType()).toUpperCase(Locale.ROOT);
+        return "1BHK".equals(b) || "2BHK".equals(b) || "3BHK".equals(b) || "STUDIO".equals(b)
+                || "BUY".equals(i) || "RENT".equals(i) || "INVEST".equals(i);
+    }
+
+    private static boolean looksLikeRealEstateNoise(String txt) {
+        String l = safe(txt).toLowerCase(Locale.ROOT);
+        return l.contains("1bhk") || l.contains("2bhk") || l.contains("3bhk")
+                || l.contains("1 bedroom") || l.contains("2 bedroom") || l.contains("3 bedroom")
+                || l.contains("re/max") || l.contains("remax") || l.contains("torontorenting")
+                || l.contains("torontorealestate") || l.contains("mls#") || l.contains("for rent")
+                || l.contains("condo") || l.contains("townhouse") || l.contains("detached home")
+                || l.contains("apartment for rent");
+    }
+
+    private static boolean isJunkK12Url(String link) {
+        String l = safe(link).toLowerCase(Locale.ROOT);
+        return l.contains("youtube.com") || l.contains("tiktok.com") || l.contains("pinterest.")
+                || l.contains("amazon.") || l.contains("flipkart.") || l.contains("naukri.com")
+                || l.contains("indeed.com") || l.contains("glassdoor.") || l.contains("wikipedia.org")
+                || l.contains("o2i.tech");
+    }
+
+    private static String normalizeK12Segment(String s) {
+        String u = s != null ? s.trim().toUpperCase(Locale.ROOT) : "AR_VR_LAB";
+        if (u.contains("ATL") || u.contains("NEP")) return "ATL_NEP_LAB";
+        if (u.contains("STEM") || u.contains("ROBOT") || u.contains("IOT")) return "STEM_ROBOTICS";
+        if (u.contains("CURRICULUM") || u.contains("KIT") || u.contains("COURSE")) return "VR_CURRICULUM";
+        if (u.contains("AR") || u.contains("VR")) return "AR_VR_LAB";
+        return "OTHER";
+    }
+
+    private static String normalizeK12Intent(String s) {
+        String u = s != null ? s.trim().toUpperCase(Locale.ROOT) : "SCHOOL";
+        if (u.contains("PARTNER") || u.contains("CHAIN") || u.contains("RFP") || u.contains("TENDER") || u.contains("DIST")) return "PARTNER";
+        return "SCHOOL";
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // O2i-Drone Dedicated Client Scraper (Surveillance, Inspection, LiDAR, Agri)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    private Map<String, Object> scanDroneClientsNow(UUID tenantId, Map<String, Object> overrides) {
+        LeadScraperConfig cfg = getOrCreateConfig(tenantId);
+        String region = overrides != null && hasText(overrides.get("city")) ? overrides.get("city").toString().trim() : cfg.getCity();
+        String trackRaw = overrides != null && hasText(overrides.get("bhkTypes")) ? overrides.get("bhkTypes").toString().trim() : cfg.getBhkTypes();
+        String intentFilter = overrides != null && hasText(overrides.get("intentType")) ? overrides.get("intentType").toString().trim().toUpperCase(Locale.ROOT) : cfg.getIntentType();
+        String subredditsRaw = overrides != null && hasText(overrides.get("subreddits")) ? overrides.get("subreddits").toString().trim() : cfg.getSubreddits();
+        String customKeywords = overrides != null && overrides.get("customKeywords") != null ? overrides.get("customKeywords").toString().trim() : safe(cfg.getCustomKeywords());
+        boolean autoSave = overrides != null && overrides.get("autoSaveToCrm") != null
+                ? Boolean.parseBoolean(overrides.get("autoSaveToCrm").toString())
+                : cfg.isAutoSaveToCrm();
+        boolean clearExisting = overrides != null && Boolean.parseBoolean(String.valueOf(overrides.get("clearExisting")));
+        if (clearExisting) {
+            scrapedRepo.deleteAllByTenantId(tenantId);
+            scrapedRepo.flush();
+        } else {
+            List<ScrapedLead> staleHomeRows = scrapedRepo.findAllByTenantIdOrderByCreatedAtDesc(tenantId).stream()
+                    .filter(TorontoLeadScraperService::isLegacyRealEstateRow)
+                    .toList();
+            if (!staleHomeRows.isEmpty()) {
+                scrapedRepo.deleteAll(staleHomeRows);
+                scrapedRepo.flush();
+            }
+        }
+
+        List<String> sourcesUsed = new ArrayList<>();
+        Set<String> trackSet = parseSet(trackRaw);
+
+        TenantMailService.ResolvedSerpContext serp = tenantMailService.resolveSerpContext(tenantId);
+        List<RawCandidate> serpHits = new ArrayList<>();
+        if (serp.configured()) {
+            serpHits = fetchDroneSerpClients(serp.apiKey(), region, customKeywords, intentFilter);
+            if (!serpHits.isEmpty()) sourcesUsed.add("Google/SerpAPI (" + serpHits.size() + ")");
+        }
+
+        List<RawCandidate> redditHits = new ArrayList<>();
+        List<String> subs = Arrays.stream(safe(subredditsRaw).split("[,\\s]+"))
+                .map(s -> s.trim().replaceFirst("^/?r/", ""))
+                .filter(s -> !s.isBlank())
+                .distinct()
+                .limit(5)
+                .toList();
+        String redditQuery = "drone OR UAV OR LiDAR OR inspection OR surveying OR agriculture OR thermal OR surveillance";
+        for (String sub : subs) {
+            String url = "https://www.reddit.com/r/" + enc(sub)
+                    + "/search.json?q=" + enc(redditQuery)
+                    + "&restrict_sr=1&sort=new&t=year&limit=20";
+            redditHits.addAll(fetchRedditJsonList(url, "Reddit r/" + sub));
+        }
+        String globalRedditUrl = "https://www.reddit.com/search.json?q="
+                + enc("(\"commercial drone\" OR \"UAV inspection\" OR \"LiDAR drone\" OR \"surveillance drone\" OR \"agriculture drone\" OR \"drone mapping\") (enterprise OR fleet OR tender OR procurement OR looking OR contract)")
+                + "&sort=new&t=year&limit=20";
+        redditHits.addAll(fetchRedditJsonList(globalRedditUrl, null));
+        if (!redditHits.isEmpty()) sourcesUsed.add("Reddit (" + redditHits.size() + ")");
+
+        List<RawCandidate> rawCandidates = interleaveCandidates(List.of(serpHits, redditHits));
+        Map<String, RawCandidate> uniqueBatch = new LinkedHashMap<>();
+        for (RawCandidate rc : rawCandidates) {
+            if (!scrapedRepo.existsByTenantIdAndExternalKey(tenantId, rc.externalKey())) {
+                uniqueBatch.putIfAbsent(rc.externalKey(), rc);
+            }
+        }
+        List<RawCandidate> freshCandidates = new ArrayList<>(uniqueBatch.values());
+
+        int savedCount = 0;
+        int crmSyncedCount = 0;
+        int filteredOut = 0;
+
+        if (!freshCandidates.isEmpty()) {
+            List<RawCandidate> batchSlice = freshCandidates.stream().limit(36).toList();
+            Map<String, ClassifiedIntent> aiResults = classifyDroneBatchWithGroq(batchSlice, region);
+
+            for (RawCandidate rc : batchSlice) {
+                if (looksLikeRealEstateNoise(rc.title() + " " + rc.text()) || looksLikeToyDroneNoise(rc.title() + " " + rc.text())) {
+                    filteredOut++;
+                    continue;
+                }
+                ClassifiedIntent ci = aiResults.getOrDefault(rc.externalKey(), classifyDroneWithRegex(rc, region));
+                if (!ci.isSeeker()) {
+                    filteredOut++;
+                    continue;
+                }
+                if (!trackSet.isEmpty() && !"OTHER".equals(ci.bhkType()) && !trackSet.contains(ci.bhkType()) && !trackSet.contains("ALL")) {
+                    filteredOut++;
+                    continue;
+                }
+                if (!"ALL".equals(intentFilter) && !intentFilter.equalsIgnoreCase(ci.intentType())) {
+                    filteredOut++;
+                    continue;
+                }
+
+                String combinedCleanText = stripUrls(rc.title() + " " + rc.text());
+                String resolvedPhone = hasText(ci.phone()) ? ci.phone().trim() : extractFirst(K12_PHONE_RX, combinedCleanText);
+                String resolvedEmail = hasText(ci.email()) ? ci.email().trim() : extractFirst(EMAIL_RX, combinedCleanText);
+                String resolvedName = resolveDroneClientName(ci.contactName(), rc.authorName(), rc.title());
+                String areaResolved = hasText(ci.area()) ? ci.area().trim() : region;
+
+                ScrapedLead entity = new ScrapedLead(UUID.randomUUID(), tenantId, rc.externalKey(), rc.source(), rc.title());
+                entity.setSourceUrl(rc.sourceUrl());
+                entity.setAuthorName(resolvedName);
+                entity.setAuthorProfileUrl(rc.authorProfileUrl());
+                entity.setContactEmail(resolvedEmail);
+                entity.setContactPhone(resolvedPhone);
+                entity.setSnippet(ci.summary().isBlank() ? snippet(rc.text(), 450) : ci.summary());
+                entity.setCity(areaResolved);
+                entity.setBhkType(ci.bhkType());
+                entity.setIntentType(ci.intentType());
+                entity.setBudget(ci.budget());
+                entity.setUrgencyScore(ci.urgencyScore());
+                entity.setStatus(ci.urgencyScore() >= 75 ? "HOT" : (ci.urgencyScore() >= 50 ? "WARM" : "COLD"));
+                entity.setOutreachDraft(hasText(ci.outreachDraft())
+                        ? ci.outreachDraft().trim()
+                        : buildDroneFallbackOutreachDraft(resolvedName, ci.bhkType(), ci.intentType(), areaResolved));
+                entity.setPostedAt(rc.postedAt());
+
+                ScrapedLead persisted = scrapedRepo.save(entity);
+                savedCount++;
+
+                if (autoSave) {
+                    pushToCrm(persisted);
+                    crmSyncedCount++;
+                }
+            }
+        }
+
+        String summary = String.format(
+                "O2i-Drone Scan: %d candidates (%s) · Added %d new UAV/Drone prospects (%d synced to CRM, %d non-client filtered).",
+                rawCandidates.size(),
+                sourcesUsed.isEmpty() ? "0 hits" : String.join(", ", sourcesUsed),
+                savedCount, crmSyncedCount, filteredOut
+        );
+
+        cfg.setLastRunAt(Instant.now());
+        cfg.setLastRunSummary(summary.length() <= 490 ? summary : summary.substring(0, 490));
+        cfg.setUpdatedAt(Instant.now());
+        configRepo.save(cfg);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("scannedCount", rawCandidates.size());
+        out.put("addedCount", savedCount);
+        out.put("crmSyncedCount", crmSyncedCount);
+        out.put("filteredOutCount", filteredOut);
+        out.put("sources", sourcesUsed);
+        out.put("summary", summary);
+        return out;
+    }
+
+    private List<RawCandidate> fetchDroneSerpClients(String apiKey, String region, String customKeywords, String intentFilter) {
+        String geo = extractDroneRegionNeedle(region);
+        String lowerGeo = safe(region).toLowerCase(Locale.ROOT);
+        String gl = (lowerGeo.contains("india") || lowerGeo.contains("delhi") || lowerGeo.contains("bengaluru") || lowerGeo.contains("mumbai")) ? "in"
+                : (lowerGeo.contains("canada") || lowerGeo.contains("toronto") || lowerGeo.contains("ontario") ? "ca" : "us");
+
+        List<String> queries = new ArrayList<>();
+        if (!"TENDER".equals(intentFilter)) {
+            queries.add(geo + " \"drone inspection\" OR \"UAV inspection\" solar OR powerline OR pipeline company contact");
+            queries.add(geo + " \"LiDAR drone\" OR \"aerial mapping\" OR \"surveying drone\" EPC GIS procurement site:linkedin.com/in");
+            queries.add(geo + " \"surveillance drone\" OR \"autonomous UAV\" security defense enterprise operations director site:linkedin.com/in");
+            queries.add(geo + " \"agriculture drone\" OR \"agri spraying drone\" fleet buyer company email");
+        }
+        if (!"ENTERPRISE".equals(intentFilter)) {
+            queries.add(geo + " RFP OR tender \"UAV\" OR \"drone\" surveillance OR mapping OR inspection procurement");
+            queries.add(geo + " autonomous drone fleet defense OR infrastructure tender notice");
+        }
+        if (hasText(customKeywords)) {
+            String firstKw = customKeywords.split(",")[0].trim();
+            if (!firstKw.isBlank()) {
+                queries.add(geo + " " + firstKw + " procurement OR buyer OR tender");
+            }
+        }
+
+        List<List<RawCandidate>> buckets = new ArrayList<>();
+        for (String q : queries) {
+            List<RawCandidate> bucketHits = new ArrayList<>();
+            try {
+                String url = "https://serpapi.com/search.json?engine=google&gl=" + gl + "&hl=en&num=12&q="
+                        + enc(q) + "&api_key=" + enc(apiKey);
+                HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                        .timeout(Duration.ofSeconds(18))
+                        .header("Accept", "application/json")
+                        .GET()
+                        .build();
+                HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+                if (resp.statusCode() != 200) {
+                    log.warn("SerpAPI Drone HTTP {} for query [{}]", resp.statusCode(), q);
+                    continue;
+                }
+                JsonNode organic = objectMapper.readTree(resp.body()).path("organic_results");
+                if (!organic.isArray()) continue;
+                for (JsonNode item : organic) {
+                    String link = item.path("link").asText("").trim();
+                    String title = item.path("title").asText("").trim();
+                    String snippet = item.path("snippet").asText("").trim();
+                    if (link.isBlank() || title.isBlank() || isJunkK12Url(link)) continue;
+                    String platform = detectK12PlatformLabel(link).replace("School / Web", "Enterprise / Web");
+                    String author = extractK12AuthorName(link, title);
+                    bucketHits.add(new RawCandidate(
+                            "droneweb:" + Integer.toHexString(link.hashCode()),
+                            platform,
+                            link,
+                            author,
+                            link,
+                            title,
+                            snippet,
+                            Instant.now()
+                    ));
+                }
+            } catch (Exception e) {
+                log.warn("SerpAPI Drone scan skipped: {}", e.getMessage());
+            }
+            if (!bucketHits.isEmpty()) buckets.add(bucketHits);
+        }
+        return interleaveCandidates(buckets);
+    }
+
+    private List<RawCandidate> fetchRedditJsonList(String url, String overrideSourceLabel) {
+        List<RawCandidate> out = new ArrayList<>();
+        try {
+            HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36")
+                    .header("Accept", "application/json")
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) return out;
+            JsonNode children = objectMapper.readTree(resp.body()).path("data").path("children");
+            if (!children.isArray()) return out;
+            for (JsonNode child : children) {
+                JsonNode d = child.path("data");
+                String id = d.path("id").asText("");
+                String sub = d.path("subreddit").asText("drones");
+                String title = d.path("title").asText("").trim();
+                String body = d.path("selftext").asText("").trim();
+                String author = d.path("author").asText("").trim();
+                String permalink = d.path("permalink").asText("");
+                long createdUtc = d.path("created_utc").asLong(0L);
+                if (id.isBlank() || title.isBlank() || "[deleted]".equalsIgnoreCase(author) || "AutoModerator".equalsIgnoreCase(author)) continue;
+                String postUrl = permalink.startsWith("http") ? permalink : ("https://www.reddit.com" + permalink);
+                String profileUrl = !author.isBlank() ? ("https://www.reddit.com/user/" + author) : postUrl;
+                Instant postedAt = createdUtc > 0 ? Instant.ofEpochSecond(createdUtc) : Instant.now();
+                String srcLabel = overrideSourceLabel != null ? overrideSourceLabel : ("Reddit r/" + sub);
+                out.add(new RawCandidate("reddit:" + id, srcLabel, postUrl, "u/" + author, profileUrl, title, body, postedAt));
+            }
+        } catch (Exception e) {
+            log.debug("Reddit drone search skipped: {}", e.getMessage());
+        }
+        return out;
+    }
+
+    private Map<String, ClassifiedIntent> classifyDroneBatchWithGroq(List<RawCandidate> batch, String region) {
+        Map<String, ClassifiedIntent> out = new LinkedHashMap<>();
+        String sys = "You are a B2B Autonomous UAV & Drone Lead Qualifier for O2i-Drone. "
+                + "Profile: " + O2I_DRONE_PROFILE + "\n"
+                + "For each web/social result, decide if it represents a genuine commercial, industrial, agriculture, surveying, or defense drone buyer, decision-maker, EPC/utility company, fleet operator, or UAV tender/RFP opportunity. "
+                + "Mark isSeeker=false for consumer toy drones, hobby FPV crashes, or unrelated news/spam. "
+                + "Extract exact Company/Decision Maker name, phone number, or email if present in text (NEVER invent contact details). "
+                + "Classify segment into: SURVEILLANCE_UAV, INDUSTRIAL_INSPECTION, MAPPING_LIDAR, AGRI_DRONE, OTHER. "
+                + "Classify clientType into: ENTERPRISE (direct buyer/operator/company) or TENDER (RFP/tender/defense procurement/fleet dealer). "
+                + "Write a concise 2-sentence `outreachDraft` pitching O2i-Drone autonomous UAV systems tailored to their use case. "
+                + "Return ONLY JSON: {\"items\": [{\"key\": \"...\", \"isSeeker\": true/false, \"contactName\": \"company or person\", \"phone\": \"\", \"email\": \"\", \"segment\": \"SURVEILLANCE_UAV\"|\"INDUSTRIAL_INSPECTION\"|\"MAPPING_LIDAR\"|\"AGRI_DRONE\"|\"OTHER\", \"clientType\": \"ENTERPRISE\"|\"TENDER\", \"area\": \"city/country\", \"budget\": \"est budget if mentioned\", \"urgencyScore\": 0-100, \"summary\": \"1-sentence UAV opportunity\", \"outreachDraft\": \"...\"}]}.";
+
+        for (int start = 0; start < batch.size(); start += 15) {
+            List<RawCandidate> chunk = batch.subList(start, Math.min(start + 15, batch.size()));
+            try {
+                StringBuilder itemsTxt = new StringBuilder();
+                for (int i = 0; i < chunk.size(); i++) {
+                    RawCandidate rc = chunk.get(i);
+                    itemsTxt.append("[").append(i).append("] KEY=").append(rc.externalKey())
+                            .append(" | SOURCE=").append(rc.source())
+                            .append(" | URL=").append(rc.sourceUrl())
+                            .append(" | AUTHOR=").append(rc.authorName())
+                            .append(" | TITLE=").append(rc.title())
+                            .append(" | TEXT=").append(snippet(rc.text(), 360))
+                            .append("\n");
+                }
+                JsonNode res = groq.generateStructuredJson(sys, itemsTxt.toString());
+                JsonNode items = res.path("items");
+                if (items.isArray()) {
+                    for (JsonNode it : items) {
+                        String key = it.path("key").asText("");
+                        if (key.isBlank()) continue;
+                        out.put(key, new ClassifiedIntent(
+                                it.path("isSeeker").asBoolean(true),
+                                it.path("contactName").asText("").trim(),
+                                it.path("phone").asText("").trim(),
+                                it.path("email").asText("").trim(),
+                                normalizeDroneSegment(it.path("segment").asText("SURVEILLANCE_UAV")),
+                                normalizeDroneIntent(it.path("clientType").asText("ENTERPRISE")),
+                                it.path("area").asText(region),
+                                it.path("budget").asText(""),
+                                Math.max(15, Math.min(100, it.path("urgencyScore").asInt(72))),
+                                it.path("summary").asText(""),
+                                it.path("outreachDraft").asText("").trim()
+                        ));
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("Groq Drone chunk fallback to regex: {}", e.getMessage());
+            }
+        }
+        return out;
+    }
+
+    private ClassifiedIntent classifyDroneWithRegex(RawCandidate rc, String region) {
+        String cleanText = stripUrls(rc.title() + " " + rc.text());
+        String lower = cleanText.toLowerCase(Locale.ROOT);
+        boolean isClient = !looksLikeRealEstateNoise(lower) && !looksLikeToyDroneNoise(lower) && (
+                lower.contains("drone") || lower.contains("uav") || lower.contains("unmanned")
+                || lower.contains("lidar") || lower.contains("photogrammetry") || lower.contains("surveillance")
+                || lower.contains("inspection") || lower.contains("thermal") || lower.contains("bvlos")
+                || lower.contains("spraying") || lower.contains("surveying") || lower.contains("gis")
+                || lower.contains("defense") || lower.contains("tender") || lower.contains("rfp")
+        );
+
+        String segment = "SURVEILLANCE_UAV";
+        if (lower.contains("lidar") || lower.contains("mapping") || lower.contains("photogrammetry") || lower.contains("survey") || lower.contains("gis") || lower.contains("mining")) {
+            segment = "MAPPING_LIDAR";
+        } else if (lower.contains("inspect") || lower.contains("solar") || lower.contains("powerline") || lower.contains("pipeline") || lower.contains("wind turbine") || lower.contains("oil") || lower.contains("infrastructure")) {
+            segment = "INDUSTRIAL_INSPECTION";
+        } else if (lower.contains("agri") || lower.contains("crop") || lower.contains("spray") || lower.contains("farm") || lower.contains("fleet") || lower.contains("cargo") || lower.contains("delivery")) {
+            segment = "AGRI_DRONE";
+        }
+
+        boolean isTender = lower.contains("tender") || lower.contains("rfp") || lower.contains("procurement")
+                || lower.contains("bid") || lower.contains("defense") || lower.contains("ministry")
+                || lower.contains("government") || lower.contains("municipal") || lower.contains("dealer")
+                || lower.contains("contract");
+        String clientType = isTender ? "TENDER" : "ENTERPRISE";
+
+        String phone = extractFirst(K12_PHONE_RX, cleanText);
+        String email = extractFirst(EMAIL_RX, cleanText);
+        String name = resolveDroneClientName("", rc.authorName(), rc.title());
+        String area = extractDroneRegionNeedle(region);
+        String budget = extractFirst(BUDGET_RX, cleanText);
+        int score = isClient ? (!email.isBlank() || !phone.isBlank() || isTender ? 84 : 70) : 25;
+        String draft = buildDroneFallbackOutreachDraft(name, segment, clientType, area);
+        return new ClassifiedIntent(isClient, name, phone, email, segment, clientType, area, budget, score, snippet(rc.text(), 220), draft);
+    }
+
+    private static String buildDroneFallbackOutreachDraft(String name, String segment, String clientType, String area) {
+        String greet = hasText(name) && !name.startsWith("u/") && !name.contains("Drone / UAV")
+                ? name.split("[-|@(]")[0].trim()
+                : "Operations / Procurement Team";
+        String solution = switch (safe(segment)) {
+            case "INDUSTRIAL_INSPECTION" -> "Autonomous Thermal & Optical Industrial Inspection Drones";
+            case "MAPPING_LIDAR" -> "RTK & LiDAR Aerial Mapping / Surveying UAV Systems";
+            case "AGRI_DRONE" -> "High-Payload Precision Agriculture & Enterprise Drone Fleets";
+            default -> "Autonomous Surveillance, Perimeter Security & Defense UAV Systems";
+        };
+        return "Hello " + greet + ", we at O2i-Drone deliver " + solution
+                + " engineered for reliable field autonomy, live telemetry, and fast ROI"
+                + (hasText(area) ? " across " + area : "")
+                + ". Happy to share our technical spec deck or schedule a live flight demo!";
+    }
+
+    private static String resolveDroneClientName(String groqName, String authorHandle, String title) {
+        if (hasText(groqName) && !"unknown".equalsIgnoreCase(groqName.trim())) {
+            return groqName.trim();
+        }
+        if (hasText(authorHandle) && !"Toronto Home Seeker".equalsIgnoreCase(authorHandle)) {
+            return authorHandle.trim();
+        }
+        if (hasText(title)) {
+            String clean = title.split("\\|| - ")[0].trim();
+            if (!clean.isBlank()) return clean.length() <= 90 ? clean : clean.substring(0, 90);
+        }
+        return "Enterprise Drone Prospect";
+    }
+
+    private static String extractDroneRegionNeedle(String region) {
+        if (!hasText(region)) return "India";
+        String first = region.split("[&,(]")[0].trim();
+        return first.isBlank() ? "India" : first;
+    }
+
+    private static boolean looksLikeToyDroneNoise(String txt) {
+        String l = safe(txt).toLowerCase(Locale.ROOT);
+        boolean commercial = l.contains("industrial") || l.contains("enterprise") || l.contains("lidar")
+                || l.contains("surveillance") || l.contains("defense") || l.contains("inspection")
+                || l.contains("tender") || l.contains("rfp") || l.contains("agri") || l.contains("commercial");
+        if (commercial) return false;
+        return l.contains("fpv freestyle") || l.contains("tinywhoop") || l.contains("tiny whoop")
+                || l.contains("toy drone") || l.contains("kids drone") || l.contains("mini selfie drone");
+    }
+
+    private static String normalizeDroneSegment(String s) {
+        String u = s != null ? s.trim().toUpperCase(Locale.ROOT) : "SURVEILLANCE_UAV";
+        if (u.contains("INSPECT") || u.contains("INDUST") || u.contains("SOLAR") || u.contains("THERMAL")) return "INDUSTRIAL_INSPECTION";
+        if (u.contains("LIDAR") || u.contains("MAP") || u.contains("SURVEY") || u.contains("GIS")) return "MAPPING_LIDAR";
+        if (u.contains("AGRI") || u.contains("CROP") || u.contains("SPRAY") || u.contains("FLEET")) return "AGRI_DRONE";
+        if (u.contains("SURVEIL") || u.contains("DEFEN") || u.contains("UAV") || u.contains("SECUR")) return "SURVEILLANCE_UAV";
+        return "OTHER";
+    }
+
+    private static String normalizeDroneIntent(String s) {
+        String u = s != null ? s.trim().toUpperCase(Locale.ROOT) : "ENTERPRISE";
+        if (u.contains("TENDER") || u.contains("RFP") || u.contains("PARTNER") || u.contains("GOV") || u.contains("DEALER")) return "TENDER";
+        return "ENTERPRISE";
+    }
 }

@@ -464,6 +464,13 @@ public class BlogPublishingService {
                 job.put("channel", ch);
                 job.put("title", post.getTitle());
                 job.put("publicUrl", publicUrl);
+                String coverUrl = !isBlank(post.getCoverImageUrl())
+                        ? post.getCoverImageUrl().trim()
+                        : ((post.getCoverImageData() != null && post.getCoverImageData().length > 0 && !isBlank(post.getSlug()))
+                                ? (publicBaseUrl + "/api/public/blogs/" + post.getSlug() + "/cover")
+                                : "");
+                job.put("coverImageUrl", coverUrl);
+                job.put("coverImageMime", post.getCoverImageMime() != null ? post.getCoverImageMime() : "");
 
                 if ("LINKEDIN".equals(ch)) {
                     String copy = !isBlank(post.getLinkedinCopy()) ? post.getLinkedinCopy().trim() : post.getTitle();

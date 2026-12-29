@@ -46,6 +46,24 @@ async function apiFetch(path, options = {}) {
 
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 
+async function fetchCoverAsDataUrl(coverUrl) {
+  if (!coverUrl || !coverUrl.startsWith('http')) return '';
+  try {
+    const res = await fetch(coverUrl, { cache: 'no-store' });
+    if (!res.ok) return '';
+    const blob = await res.blob();
+    if (!blob || blob.size === 0 || blob.size > 8 * 1024 * 1024) return '';
+    return await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+      reader.onerror = () => resolve('');
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return '';
+  }
+}
+
 async function waitForTabSettled(tabId, timeoutMs = 25000) {
   const start = Date.now();
   let stableCount = 0;
@@ -269,13 +287,16 @@ async function processBlogAutoPostQueue(manual = false) {
 
       const channel = (job.channel || 'LINKEDIN').toUpperCase();
       await setState({ lastBlogStatus: `Posting "${(job.title || '').slice(0, 32)}" to ${channel}...` });
+      const coverDataUrl = channel === 'LINKEDIN' && job.coverImageUrl
+        ? await fetchCoverAsDataUrl(job.coverImageUrl)
+        : '';
 
       let result;
       if (channel === 'REDDIT') {
         result = await openTabAndRun(
           'https://old.reddit.com/submit?selftext=true',
           (payload) => window.__o2iPostReddit(payload),
-          [{ title: job.redditTitle || job.title, text: job.text || '', subreddit: job.subreddit || '' }],
+          [{ title: job.redditTitle || job.title, text: job.text || '', subreddit: job.subreddit || '', coverImageUrl: job.coverImageUrl || '' }],
           true,
           ['social-post-worker.js']
         );
@@ -283,7 +304,7 @@ async function processBlogAutoPostQueue(manual = false) {
         result = await openTabAndRun(
           'https://www.linkedin.com/feed/?shareActive=true',
           (payload) => window.__o2iPostLinkedInFeed(payload),
-          [{ text: job.text || '' }],
+          [{ text: job.text || '', coverDataUrl }],
           true,
           ['social-post-worker.js']
         );
@@ -352,14 +373,24 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
     if (msg.action === 'SET_CONTEXT') {
-      await setState({ token: msg.token, backendUrl: msg.backendUrl });
+      const cur = await getState();
+      const patch = { token: msg.token, backendUrl: msg.backendUrl };
+      if (cur.lastBlogStatus && cur.lastBlogStatus.includes('401')) {
+        patch.lastBlogStatus = 'Ready (token synced)';
+      }
+      await setState(patch);
       ensureAlarms();
       sendResponse({ ok: true });
       return;
     }
     if (msg.action === 'PING') {
+      const cur = await getState();
       if (msg.token && msg.backendUrl) {
-        await setState({ token: msg.token, backendUrl: msg.backendUrl });
+        const patch = { token: msg.token, backendUrl: msg.backendUrl };
+        if (cur.lastBlogStatus && cur.lastBlogStatus.includes('401')) {
+          patch.lastBlogStatus = 'Ready';
+        }
+        await setState(patch);
       }
       ensureAlarms();
       const st = await getState();

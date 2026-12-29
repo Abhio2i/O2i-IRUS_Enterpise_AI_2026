@@ -24,6 +24,22 @@ public final class AuthRequests {
 
     public record SwitchTenant(@NotNull UUID tenantId) {}
 
+    public record CreateOrganization(
+            @NotBlank @Size(max = 160) String name,
+            @Size(max = 80) String slug,
+            @Size(max = 160) String brandSubtitle,
+            @Size(max = 320) String initialUserEmail,
+            @Size(max = 160) String initialUserDisplayName,
+            String initialUserPassword,
+            String initialUserRole
+    ) {}
+
+    public record UpdateOrganization(
+            @Size(max = 160) String name,
+            @Size(max = 80) String slug,
+            @Size(max = 160) String brandSubtitle
+    ) {}
+
     public record CreateClientAccount(
             UUID tenantId,
             String newWorkspaceName,

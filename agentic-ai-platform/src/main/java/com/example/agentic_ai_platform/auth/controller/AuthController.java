@@ -69,6 +69,29 @@ public class AuthController {
         return authService.listAdminWorkspacesAndUsers();
     }
 
+    @GetMapping("/admin/organizations")
+    public List<Map<String, Object>> listOrganizations(JwtAuthenticationToken auth) {
+        requireSuperAdmin(auth);
+        return authService.listAdminOrganizations();
+    }
+
+    @PostMapping("/admin/organizations")
+    public ResponseEntity<Map<String, Object>> createOrganization(
+            @Valid @RequestBody AuthRequests.CreateOrganization request,
+            JwtAuthenticationToken auth) {
+        requireSuperAdmin(auth);
+        return ResponseEntity.status(HttpStatus.CREATED).body(authService.createOrganization(request));
+    }
+
+    @PatchMapping("/admin/organizations/{tenantId}")
+    public Map<String, Object> updateOrganization(
+            @PathVariable UUID tenantId,
+            @Valid @RequestBody AuthRequests.UpdateOrganization request,
+            JwtAuthenticationToken auth) {
+        requireSuperAdmin(auth);
+        return authService.updateOrganization(tenantId, request);
+    }
+
     @PostMapping("/admin/users")
     public ResponseEntity<Map<String, Object>> createClientUser(
             @Valid @RequestBody AuthRequests.CreateClientAccount request,

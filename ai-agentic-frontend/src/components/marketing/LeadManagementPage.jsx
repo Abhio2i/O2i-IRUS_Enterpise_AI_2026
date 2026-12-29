@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useSelector } from 'react-redux';
 import {
   Users, Bell, TrendingUp, Phone, Mail, Share2, Globe, Calendar,
   MessageSquare, Clock, AlertCircle, Flame, Thermometer, Snowflake,
@@ -51,8 +52,18 @@ const INTERACTION_ICONS = {
   Note: Globe,
 };
 
-const getLeadIntent = (lead) => {
+const getLeadIntent = (lead, mode = 'REAL_ESTATE') => {
   const txt = `${lead?.designation || ''} ${lead?.interest || ''}`.toUpperCase();
+  if (mode === 'K12_AR_VR' || mode === true) {
+    if (txt.includes('PARTNER') || txt.includes('CHAIN') || txt.includes('RFP') || txt.includes('TENDER')) return 'PARTNER';
+    if (txt.includes('SCHOOL') || txt.includes('PRINCIPAL') || txt.includes('AR_VR') || txt.includes('STEM')) return 'SCHOOL';
+    return '';
+  }
+  if (mode === 'O2I_DRONE') {
+    if (txt.includes('TENDER') || txt.includes('RFP') || txt.includes('PROCUREMENT') || txt.includes('PARTNER')) return 'TENDER';
+    if (txt.includes('ENTERPRISE') || txt.includes('SURVEILLANCE') || txt.includes('INSPECTION') || txt.includes('LIDAR') || txt.includes('AGRI') || txt.includes('UAV') || txt.includes('DRONE')) return 'ENTERPRISE';
+    return '';
+  }
   if (/\b(BUY|BUYER|INVEST)\b/.test(txt) || txt.includes('BUY SEEKER')) return 'BUY';
   if (/\b(RENT|RENTER|RENTAL|LEASE)\b/.test(txt) || txt.includes('RENT SEEKER')) return 'RENT';
   const fallback = `${lead?.notes || ''} ${lead?.categoryName || ''}`.toUpperCase();
@@ -82,6 +93,12 @@ const EMPTY_FORM = {
 };
 
 export const LeadManagementPage = () => {
+  const authUser = useSelector((s) => s.auth.user);
+  const scraperMode = authUser?.tenantSlug === 'k12-ar-vr'
+    ? 'K12_AR_VR'
+    : (authUser?.tenantSlug === 'o2i-drone' ? 'O2I_DRONE' : 'REAL_ESTATE');
+  const isK12Mode = scraperMode === 'K12_AR_VR';
+  const isDroneMode = scraperMode === 'O2I_DRONE';
   const [leads, setLeads] = useState([]);
   const [categories, setCategories] = useState([]);
   const [channels, setChannels] = useState([]);
@@ -187,14 +204,18 @@ export const LeadManagementPage = () => {
     return m;
   }, [channels]);
 
-  const buyCount = useMemo(() => leads.filter(l => getLeadIntent(l) === 'BUY').length, [leads]);
-  const rentCount = useMemo(() => leads.filter(l => getLeadIntent(l) === 'RENT').length, [leads]);
+  const buyCount = useMemo(() => leads.filter(l => getLeadIntent(l, scraperMode) === 'BUY').length, [leads, scraperMode]);
+  const rentCount = useMemo(() => leads.filter(l => getLeadIntent(l, scraperMode) === 'RENT').length, [leads, scraperMode]);
+  const schoolCount = useMemo(() => leads.filter(l => getLeadIntent(l, scraperMode) === 'SCHOOL').length, [leads, scraperMode]);
+  const partnerCount = useMemo(() => leads.filter(l => getLeadIntent(l, scraperMode) === 'PARTNER').length, [leads, scraperMode]);
+  const enterpriseCount = useMemo(() => leads.filter(l => getLeadIntent(l, scraperMode) === 'ENTERPRISE').length, [leads, scraperMode]);
+  const tenderCount = useMemo(() => leads.filter(l => getLeadIntent(l, scraperMode) === 'TENDER').length, [leads, scraperMode]);
 
   const filteredLeads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = leads.filter(l => {
       if (filterStatus !== 'ALL' && l.status !== filterStatus) return false;
-      if (filterIntent !== 'ALL' && getLeadIntent(l) !== filterIntent) return false;
+      if (filterIntent !== 'ALL' && getLeadIntent(l, scraperMode) !== filterIntent) return false;
       if (filterCategory !== 'ALL' && l.categoryId !== filterCategory && l.categoryName !== filterCategory) return false;
       if (filterChannel !== 'ALL' && l.referenceChannelId !== filterChannel && l.referenceChannelName !== filterChannel) return false;
       if (q) {
@@ -212,13 +233,29 @@ export const LeadManagementPage = () => {
     const statusRank = { HOT: 0, WARM: 1, COLD: 2 };
     const intentRankBuy = { BUY: 0, RENT: 1, '': 2 };
     const intentRankRent = { RENT: 0, BUY: 1, '': 2 };
+    const intentRankSchool = { SCHOOL: 0, PARTNER: 1, '': 2 };
+    const intentRankPartner = { PARTNER: 0, SCHOOL: 1, '': 2 };
+    const intentRankEnterprise = { ENTERPRISE: 0, TENDER: 1, '': 2 };
+    const intentRankTender = { TENDER: 0, ENTERPRISE: 1, '': 2 };
 
     return [...list].sort((a, b) => {
       if (sortBy === 'BUY_FIRST') {
-        const diff = intentRankBuy[getLeadIntent(a)] - intentRankBuy[getLeadIntent(b)];
+        const diff = (intentRankBuy[getLeadIntent(a, scraperMode)] ?? 2) - (intentRankBuy[getLeadIntent(b, scraperMode)] ?? 2);
         if (diff !== 0) return diff;
       } else if (sortBy === 'RENT_FIRST') {
-        const diff = intentRankRent[getLeadIntent(a)] - intentRankRent[getLeadIntent(b)];
+        const diff = (intentRankRent[getLeadIntent(a, scraperMode)] ?? 2) - (intentRankRent[getLeadIntent(b, scraperMode)] ?? 2);
+        if (diff !== 0) return diff;
+      } else if (sortBy === 'SCHOOL_FIRST') {
+        const diff = (intentRankSchool[getLeadIntent(a, scraperMode)] ?? 2) - (intentRankSchool[getLeadIntent(b, scraperMode)] ?? 2);
+        if (diff !== 0) return diff;
+      } else if (sortBy === 'PARTNER_FIRST') {
+        const diff = (intentRankPartner[getLeadIntent(a, scraperMode)] ?? 2) - (intentRankPartner[getLeadIntent(b, scraperMode)] ?? 2);
+        if (diff !== 0) return diff;
+      } else if (sortBy === 'ENTERPRISE_FIRST') {
+        const diff = (intentRankEnterprise[getLeadIntent(a, scraperMode)] ?? 2) - (intentRankEnterprise[getLeadIntent(b, scraperMode)] ?? 2);
+        if (diff !== 0) return diff;
+      } else if (sortBy === 'TENDER_FIRST') {
+        const diff = (intentRankTender[getLeadIntent(a, scraperMode)] ?? 2) - (intentRankTender[getLeadIntent(b, scraperMode)] ?? 2);
         if (diff !== 0) return diff;
       } else if (sortBy === 'HOT_FIRST') {
         const sDiff = (statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9);
@@ -226,7 +263,7 @@ export const LeadManagementPage = () => {
       }
       return (b.score ?? 0) - (a.score ?? 0);
     });
-  }, [leads, filterStatus, filterIntent, filterCategory, filterChannel, searchQuery, sortBy]);
+  }, [leads, filterStatus, filterIntent, filterCategory, filterChannel, searchQuery, sortBy, scraperMode]);
 
   useEffect(() => {
     setPage(1);
@@ -706,11 +743,24 @@ export const LeadManagementPage = () => {
             </div>
 
             <div style={{ display: 'flex', gap: 4 }}>
-              {[
-                { id: 'ALL', label: 'All Intent', bg: '#0f172a' },
-                { id: 'BUY', label: `Buy (${buyCount})`, bg: '#16a34a' },
-                { id: 'RENT', label: `Rent (${rentCount})`, bg: '#7c3aed' },
-              ].map(opt => (
+              {(isK12Mode
+                ? [
+                    { id: 'ALL', label: 'All Segments', bg: '#0f172a' },
+                    { id: 'SCHOOL', label: `Schools (${schoolCount})`, bg: '#16a34a' },
+                    { id: 'PARTNER', label: `Chains / RFPs (${partnerCount})`, bg: '#7c3aed' },
+                  ]
+                : isDroneMode
+                ? [
+                    { id: 'ALL', label: 'All Segments', bg: '#0f172a' },
+                    { id: 'ENTERPRISE', label: `Buyers (${enterpriseCount})`, bg: '#16a34a' },
+                    { id: 'TENDER', label: `Tenders / RFPs (${tenderCount})`, bg: '#7c3aed' },
+                  ]
+                : [
+                    { id: 'ALL', label: 'All Intent', bg: '#0f172a' },
+                    { id: 'BUY', label: `Buy (${buyCount})`, bg: '#16a34a' },
+                    { id: 'RENT', label: `Rent (${rentCount})`, bg: '#7c3aed' },
+                  ]
+              ).map(opt => (
                 <button
                   key={opt.id}
                   className={`btn btn-xs ${filterIntent === opt.id ? 'btn-solid' : 'btn-ghost'}`}
@@ -724,14 +774,28 @@ export const LeadManagementPage = () => {
 
             <select
               className="input"
-              style={{ height: 30, fontSize: 12, padding: '2px 8px', width: 150 }}
+              style={{ height: 30, fontSize: 12, padding: '2px 8px', width: 155 }}
               value={sortBy}
               onChange={e => setSortBy(e.target.value)}
               title="Sort leads"
             >
               <option value="NEWEST">Sort: Newest</option>
-              <option value="BUY_FIRST">Sort: Buy First</option>
-              <option value="RENT_FIRST">Sort: Rent First</option>
+              {isK12Mode ? (
+                <>
+                  <option value="SCHOOL_FIRST">Sort: Schools First</option>
+                  <option value="PARTNER_FIRST">Sort: Chains / RFPs First</option>
+                </>
+              ) : isDroneMode ? (
+                <>
+                  <option value="ENTERPRISE_FIRST">Sort: Buyers First</option>
+                  <option value="TENDER_FIRST">Sort: Tenders / RFPs First</option>
+                </>
+              ) : (
+                <>
+                  <option value="BUY_FIRST">Sort: Buy First</option>
+                  <option value="RENT_FIRST">Sort: Rent First</option>
+                </>
+              )}
               <option value="HOT_FIRST">Sort: HOT First</option>
               <option value="SCORE_DESC">Sort: Score High-Low</option>
             </select>
@@ -848,20 +912,20 @@ export const LeadManagementPage = () => {
                           </td>
                           <td>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                              {getLeadIntent(lead) && (
+                              {getLeadIntent(lead, scraperMode) && (
                                 <span style={{
                                   fontSize: 10, fontWeight: 800, padding: '2px 7px', borderRadius: 10,
-                                  background: getLeadIntent(lead) === 'BUY' ? 'rgba(22,163,74,0.14)' : 'rgba(124,58,237,0.12)',
-                                  color: getLeadIntent(lead) === 'BUY' ? '#15803d' : '#7c3aed',
+                                  background: ['BUY', 'SCHOOL', 'ENTERPRISE'].includes(getLeadIntent(lead, scraperMode)) ? 'rgba(22,163,74,0.14)' : 'rgba(124,58,237,0.12)',
+                                  color: ['BUY', 'SCHOOL', 'ENTERPRISE'].includes(getLeadIntent(lead, scraperMode)) ? '#15803d' : '#7c3aed',
                                 }}>
-                                  {getLeadIntent(lead)}
+                                  {getLeadIntent(lead, scraperMode)}
                                 </span>
                               )}
                               {lead.interest ? (
                                 <span style={{ fontSize: 12, color: 'var(--text-primary)', fontWeight: 500 }}>
                                   {lead.interest}
                                 </span>
-                              ) : (!getLeadIntent(lead) && <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>—</span>)}
+                              ) : (!getLeadIntent(lead, scraperMode) && <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>—</span>)}
                             </div>
                           </td>
                           <td>
@@ -970,13 +1034,13 @@ export const LeadManagementPage = () => {
                           <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 2 }}>{lead.name}</div>
                           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 6 }}>{lead.company || 'No company'}</div>
                           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 6 }}>
-                            {getLeadIntent(lead) && (
+                            {getLeadIntent(lead, scraperMode) && (
                               <span style={{
                                 fontSize: 9.5, fontWeight: 800, padding: '1px 6px', borderRadius: 10,
-                                background: getLeadIntent(lead) === 'BUY' ? 'rgba(22,163,74,0.14)' : 'rgba(124,58,237,0.12)',
-                                color: getLeadIntent(lead) === 'BUY' ? '#15803d' : '#7c3aed',
+                                background: ['BUY', 'SCHOOL', 'ENTERPRISE'].includes(getLeadIntent(lead, scraperMode)) ? 'rgba(22,163,74,0.14)' : 'rgba(124,58,237,0.12)',
+                                color: ['BUY', 'SCHOOL', 'ENTERPRISE'].includes(getLeadIntent(lead, scraperMode)) ? '#15803d' : '#7c3aed',
                               }}>
-                                {getLeadIntent(lead)}
+                                {getLeadIntent(lead, scraperMode)}
                               </span>
                             )}
                             {lead.categoryName && (

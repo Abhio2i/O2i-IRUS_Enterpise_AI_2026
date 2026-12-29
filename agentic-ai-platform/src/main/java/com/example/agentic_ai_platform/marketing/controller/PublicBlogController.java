@@ -112,7 +112,9 @@ public class PublicBlogController {
         }
         return ResponseEntity.ok()
                 .contentType(mt)
-                .cacheControl(CacheControl.maxAge(1, TimeUnit.HOURS).cachePublic())
+                .cacheControl(CacheControl.noStore().mustRevalidate())
+                .header("Pragma", "no-cache")
+                .header("Expires", "0")
                 .body(data);
     }
 

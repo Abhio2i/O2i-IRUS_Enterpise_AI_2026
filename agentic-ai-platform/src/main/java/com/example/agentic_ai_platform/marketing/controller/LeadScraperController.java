@@ -78,13 +78,49 @@ public class LeadScraperController {
             @RequestParam(required = false) String sort,
             JwtAuthenticationToken auth) {
         UUID tenant = tenantId(auth);
-        List<ScrapedLead> all = scrapedRepo.findAllByTenantIdOrderByCreatedAtDesc(tenant);
+        String mode = TorontoLeadScraperService.scraperModeForTenant(tenant);
+        boolean k12 = "K12_AR_VR".equals(mode);
+        boolean drone = "O2I_DRONE".equals(mode);
+        boolean specialized = k12 || drone;
+        LeadScraperConfig cfg = scraperService.getOrCreateConfig(tenant);
+        List<ScrapedLead> rawAll = scrapedRepo.findAllByTenantIdOrderByCreatedAtDesc(tenant);
+        List<ScrapedLead> all = specialized
+                ? rawAll.stream()
+                        .filter(s -> !List.of("1BHK", "2BHK", "3BHK", "STUDIO").contains(safe(s.getBhkType()).toUpperCase(Locale.ROOT)))
+                        .filter(s -> !List.of("BUY", "RENT", "INVEST").contains(safe(s.getIntentType()).toUpperCase(Locale.ROOT)))
+                        .toList()
+                : rawAll;
+        if (specialized && all.isEmpty() && cfg.getLastRunAt() == null) {
+            try {
+                scraperService.scanNow(tenant, null);
+                rawAll = scrapedRepo.findAllByTenantIdOrderByCreatedAtDesc(tenant);
+                all = rawAll.stream()
+                        .filter(s -> !List.of("1BHK", "2BHK", "3BHK", "STUDIO").contains(safe(s.getBhkType()).toUpperCase(Locale.ROOT)))
+                        .filter(s -> !List.of("BUY", "RENT", "INVEST").contains(safe(s.getIntentType()).toUpperCase(Locale.ROOT)))
+                        .toList();
+            } catch (Exception ignored) {}
+        }
 
         long count1 = all.stream().filter(s -> "1BHK".equals(s.getBhkType())).count();
         long count2 = all.stream().filter(s -> "2BHK".equals(s.getBhkType())).count();
         long count3 = all.stream().filter(s -> "3BHK".equals(s.getBhkType())).count();
         long buyCount = all.stream().filter(s -> "BUY".equalsIgnoreCase(s.getIntentType()) || "INVEST".equalsIgnoreCase(s.getIntentType())).count();
         long rentCount = all.stream().filter(s -> "RENT".equalsIgnoreCase(s.getIntentType())).count();
+
+        long arVrCount = all.stream().filter(s -> "AR_VR_LAB".equals(s.getBhkType())).count();
+        long stemCount = all.stream().filter(s -> "STEM_ROBOTICS".equals(s.getBhkType())).count();
+        long vrCurrCount = all.stream().filter(s -> "VR_CURRICULUM".equals(s.getBhkType())).count();
+        long atlCount = all.stream().filter(s -> "ATL_NEP_LAB".equals(s.getBhkType())).count();
+        long schoolCount = all.stream().filter(s -> "SCHOOL".equalsIgnoreCase(s.getIntentType())).count();
+        long partnerCount = all.stream().filter(s -> "PARTNER".equalsIgnoreCase(s.getIntentType())).count();
+
+        long surveillanceCount = all.stream().filter(s -> "SURVEILLANCE_UAV".equals(s.getBhkType())).count();
+        long inspectionCount = all.stream().filter(s -> "INDUSTRIAL_INSPECTION".equals(s.getBhkType())).count();
+        long mappingCount = all.stream().filter(s -> "MAPPING_LIDAR".equals(s.getBhkType())).count();
+        long agriCount = all.stream().filter(s -> "AGRI_DRONE".equals(s.getBhkType())).count();
+        long enterpriseCount = all.stream().filter(s -> "ENTERPRISE".equalsIgnoreCase(s.getIntentType())).count();
+        long tenderCount = all.stream().filter(s -> "TENDER".equalsIgnoreCase(s.getIntentType())).count();
+
         long hot = all.stream().filter(s -> "HOT".equals(s.getStatus())).count();
         long synced = all.stream().filter(ScrapedLead::isSavedToCrm).count();
 
@@ -100,6 +136,22 @@ public class LeadScraperController {
                     .thenComparing(ScrapedLead::getCreatedAt, java.util.Comparator.reverseOrder());
             case "RENT_FIRST" -> java.util.Comparator
                     .<ScrapedLead>comparingInt(s -> "RENT".equalsIgnoreCase(s.getIntentType()) ? 0 : 1)
+                    .thenComparing(java.util.Comparator.comparingInt(ScrapedLead::getUrgencyScore).reversed())
+                    .thenComparing(ScrapedLead::getCreatedAt, java.util.Comparator.reverseOrder());
+            case "SCHOOL_FIRST" -> java.util.Comparator
+                    .<ScrapedLead>comparingInt(s -> "SCHOOL".equalsIgnoreCase(s.getIntentType()) ? 0 : 1)
+                    .thenComparing(java.util.Comparator.comparingInt(ScrapedLead::getUrgencyScore).reversed())
+                    .thenComparing(ScrapedLead::getCreatedAt, java.util.Comparator.reverseOrder());
+            case "PARTNER_FIRST" -> java.util.Comparator
+                    .<ScrapedLead>comparingInt(s -> "PARTNER".equalsIgnoreCase(s.getIntentType()) ? 0 : 1)
+                    .thenComparing(java.util.Comparator.comparingInt(ScrapedLead::getUrgencyScore).reversed())
+                    .thenComparing(ScrapedLead::getCreatedAt, java.util.Comparator.reverseOrder());
+            case "ENTERPRISE_FIRST" -> java.util.Comparator
+                    .<ScrapedLead>comparingInt(s -> "ENTERPRISE".equalsIgnoreCase(s.getIntentType()) ? 0 : 1)
+                    .thenComparing(java.util.Comparator.comparingInt(ScrapedLead::getUrgencyScore).reversed())
+                    .thenComparing(ScrapedLead::getCreatedAt, java.util.Comparator.reverseOrder());
+            case "TENDER_FIRST" -> java.util.Comparator
+                    .<ScrapedLead>comparingInt(s -> "TENDER".equalsIgnoreCase(s.getIntentType()) ? 0 : 1)
                     .thenComparing(java.util.Comparator.comparingInt(ScrapedLead::getUrgencyScore).reversed())
                     .thenComparing(ScrapedLead::getCreatedAt, java.util.Comparator.reverseOrder());
             case "HOT_FIRST" -> java.util.Comparator
@@ -126,12 +178,25 @@ public class LeadScraperController {
 
         Map<String, Object> out = new LinkedHashMap<>();
         Map<String, Object> stats = new LinkedHashMap<>();
+        stats.put("mode", mode);
         stats.put("total", all.size());
         stats.put("bhk1", count1);
         stats.put("bhk2", count2);
         stats.put("bhk3", count3);
         stats.put("buy", buyCount);
         stats.put("rent", rentCount);
+        stats.put("arVrLab", arVrCount);
+        stats.put("stemRobotics", stemCount);
+        stats.put("vrCurriculum", vrCurrCount);
+        stats.put("atlNep", atlCount);
+        stats.put("schools", schoolCount);
+        stats.put("partners", partnerCount);
+        stats.put("surveillanceUav", surveillanceCount);
+        stats.put("industrialInspection", inspectionCount);
+        stats.put("mappingLidar", mappingCount);
+        stats.put("agriDrone", agriCount);
+        stats.put("enterpriseBuyers", enterpriseCount);
+        stats.put("tenders", tenderCount);
         stats.put("hot", hot);
         stats.put("syncedToCrm", synced);
         out.put("stats", stats);
@@ -195,8 +260,13 @@ public class LeadScraperController {
                 .filter(s -> intentFilter.isBlank() || "ALL".equals(intentFilter) || intentFilter.equals(s.getIntentType()))
                 .toList();
 
+        String mode = TorontoLeadScraperService.scraperModeForTenant(tenant);
         StringBuilder csv = new StringBuilder();
-        csv.append("Prospect Name,BHK Type,Intent,Area/City,Budget,Urgency,Status,Source,Email,Phone,Title,Summary,Post URL\n");
+        csv.append(switch (mode) {
+            case "K12_AR_VR" -> "Client / School Name,Solution Track,Client Type,City/Region,Est. Budget,Urgency,Status,Source,Email,Phone,Title,Summary,URL\n";
+            case "O2I_DRONE" -> "Prospect / Organization,Drone Track,Client Segment,Region,Est. Budget,Urgency,Status,Source,Email,Phone,Title,Summary,URL\n";
+            default -> "Prospect Name,BHK Type,Intent,Area/City,Budget,Urgency,Status,Source,Email,Phone,Title,Summary,Post URL\n";
+        });
         for (ScrapedLead s : items) {
             csv.append(csvCell(s.getAuthorName())).append(',')
                     .append(csvCell(s.getBhkType())).append(',')
@@ -213,14 +283,20 @@ public class LeadScraperController {
                     .append(csvCell(s.getSourceUrl())).append('\n');
         }
 
+        String csvFilename = switch (mode) {
+            case "K12_AR_VR" -> "o2i-k12-arvr-clients.csv";
+            case "O2I_DRONE" -> "o2i-drone-clients.csv";
+            default -> "toronto-real-estate-leads.csv";
+        };
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.parseMediaType("text/csv; charset=utf-8"));
-        headers.set(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"toronto-real-estate-leads.csv\"");
+        headers.set(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + csvFilename + "\"");
         return new ResponseEntity<>(csv.toString().getBytes(StandardCharsets.UTF_8), headers, HttpStatus.OK);
     }
 
     private Map<String, Object> toConfigDto(LeadScraperConfig cfg) {
         Map<String, Object> m = new LinkedHashMap<>();
+        m.put("mode", TorontoLeadScraperService.scraperModeForTenant(cfg.getTenantId()));
         m.put("enabled", cfg.isEnabled());
         m.put("city", cfg.getCity());
         m.put("bhkTypes", cfg.getBhkTypes());

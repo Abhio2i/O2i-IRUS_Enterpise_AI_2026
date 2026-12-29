@@ -58,7 +58,10 @@ public class AuthService {
     @Transactional
     public AuthResponse register(AuthRequests.Register request) {
         if (!registrationEnabled) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Registration is disabled");
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Public self-registration is disabled. Please ask your O2i Master administrator to create your organization and login."
+            );
         }
         String email = normalizeEmail(request.email());
         UUID targetTenant = request.tenantId() != null ? request.tenantId() : DEFAULT_MASTER_TENANT_ID;
@@ -142,20 +145,20 @@ public class AuthService {
     @Transactional(readOnly = true)
     public Map<String, Object> listAdminWorkspacesAndUsers() {
         List<Tenant> allTenants = tenants.findAllByOrderByNameAsc();
+        List<PlatformUser> allUsers = users.findAllByOrderByEmailAsc();
         Map<UUID, Tenant> tenantById = new LinkedHashMap<>();
         allTenants.forEach(t -> tenantById.put(t.getId(), t));
 
-        List<Map<String, Object>> workspaces = allTenants.stream().map(t -> {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("id", t.getId().toString());
-            m.put("name", t.getName());
-            m.put("slug", t.getSlug() != null ? t.getSlug() : "");
-            m.put("brandSubtitle", t.getBrandSubtitle() != null ? t.getBrandSubtitle() : "");
-            m.put("isMaster", DEFAULT_MASTER_TENANT_ID.equals(t.getId()));
-            return m;
-        }).toList();
+        Map<UUID, Long> userCountByTenant = new LinkedHashMap<>();
+        for (PlatformUser u : allUsers) {
+            userCountByTenant.merge(u.getTenantId(), 1L, Long::sum);
+        }
 
-        List<Map<String, Object>> userRows = users.findAllByOrderByEmailAsc().stream().map(u -> {
+        List<Map<String, Object>> workspaces = allTenants.stream()
+                .map(t -> toOrgDto(t, userCountByTenant.getOrDefault(t.getId(), 0L)))
+                .toList();
+
+        List<Map<String, Object>> userRows = allUsers.stream().map(u -> {
             Tenant t = tenantById.get(u.getTenantId());
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", u.getId().toString());
@@ -169,7 +172,116 @@ public class AuthService {
             return m;
         }).toList();
 
-        return Map.of("workspaces", workspaces, "users", userRows);
+        return Map.of("workspaces", workspaces, "organizations", workspaces, "users", userRows);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> listAdminOrganizations() {
+        List<Tenant> allTenants = tenants.findAllByOrderByNameAsc();
+        Map<UUID, Long> userCountByTenant = new LinkedHashMap<>();
+        for (PlatformUser u : users.findAllByOrderByEmailAsc()) {
+            userCountByTenant.merge(u.getTenantId(), 1L, Long::sum);
+        }
+        return allTenants.stream()
+                .map(t -> toOrgDto(t, userCountByTenant.getOrDefault(t.getId(), 0L)))
+                .toList();
+    }
+
+    @Transactional
+    public Map<String, Object> createOrganization(AuthRequests.CreateOrganization req) {
+        String name = req.name().trim();
+        if (name.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Organization name is required");
+        }
+        String slug = buildUniqueSlug(
+                req.slug() != null && !req.slug().isBlank() ? req.slug() : name,
+                null
+        );
+        String subtitle = (req.brandSubtitle() != null && !req.brandSubtitle().isBlank())
+                ? req.brandSubtitle().trim()
+                : "Marketing Client Workspace";
+
+        Tenant created = tenants.save(new Tenant(UUID.randomUUID(), name, slug, subtitle));
+
+        Map<String, Object> initialUserDto = null;
+        if (req.initialUserEmail() != null && !req.initialUserEmail().isBlank()) {
+            String trimmedEmail = req.initialUserEmail().trim();
+            if (!trimmedEmail.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Initial user email must be a valid email address");
+            }
+            String initialPass = req.initialUserPassword() != null ? req.initialUserPassword() : "";
+            if (initialPass.length() < 8 || initialPass.length() > 72) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Initial user password must be 8-72 characters");
+            }
+            String initialName = (req.initialUserDisplayName() != null && !req.initialUserDisplayName().isBlank())
+                    ? req.initialUserDisplayName().trim()
+                    : name;
+            initialUserDto = createClientAccount(new AuthRequests.CreateClientAccount(
+                    created.getId(),
+                    null,
+                    null,
+                    req.initialUserEmail(),
+                    initialPass,
+                    initialName,
+                    req.initialUserRole()
+            ));
+        }
+
+        Map<String, Object> out = new LinkedHashMap<>(toOrgDto(created, initialUserDto != null ? 1L : 0L));
+        if (initialUserDto != null) {
+            out.put("initialUser", initialUserDto);
+        }
+        return out;
+    }
+
+    @Transactional
+    public Map<String, Object> updateOrganization(UUID tenantId, AuthRequests.UpdateOrganization req) {
+        Tenant t = tenants.findById(tenantId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Organization not found"));
+        if (req.name() != null && !req.name().isBlank()) {
+            t.setName(req.name().trim());
+        }
+        if (req.slug() != null && !req.slug().isBlank()) {
+            t.setSlug(buildUniqueSlug(req.slug(), tenantId));
+        }
+        if (req.brandSubtitle() != null) {
+            t.setBrandSubtitle(req.brandSubtitle().trim());
+        }
+        Tenant saved = tenants.save(t);
+        long count = users.findAllByOrderByEmailAsc().stream()
+                .filter(u -> tenantId.equals(u.getTenantId()))
+                .count();
+        return toOrgDto(saved, count);
+    }
+
+    private Map<String, Object> toOrgDto(Tenant t, long userCount) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", t.getId().toString());
+        m.put("name", t.getName());
+        m.put("slug", t.getSlug() != null ? t.getSlug() : "");
+        m.put("brandSubtitle", t.getBrandSubtitle() != null ? t.getBrandSubtitle() : "");
+        m.put("isMaster", DEFAULT_MASTER_TENANT_ID.equals(t.getId()));
+        m.put("userCount", userCount);
+        return m;
+    }
+
+    private String buildUniqueSlug(String raw, UUID ignoreTenantId) {
+        String base = raw.trim()
+                .toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9]+", "-")
+                .replaceAll("^-+|-+$", "");
+        if (base.isBlank()) base = "org";
+        if (base.length() > 70) base = base.substring(0, 70);
+
+        String candidate = base;
+        int suffix = 2;
+        while (true) {
+            var existing = tenants.findBySlugIgnoreCase(candidate);
+            if (existing.isEmpty() || (ignoreTenantId != null && ignoreTenantId.equals(existing.get().getId()))) {
+                return candidate;
+            }
+            candidate = base + "-" + suffix++;
+        }
     }
 
     @Transactional
@@ -177,14 +289,14 @@ public class AuthService {
         UUID targetTenantId = req.tenantId();
         if (targetTenantId == null) {
             if (req.newWorkspaceName() == null || req.newWorkspaceName().isBlank()) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose an existing workspace or enter new workspace name");
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose an organization or enter a new organization name");
             }
-            String slug = (req.newWorkspaceSlug() != null && !req.newWorkspaceSlug().isBlank()
-                    ? req.newWorkspaceSlug().trim()
-                    : req.newWorkspaceName().trim())
-                    .toLowerCase(Locale.ROOT)
-                    .replaceAll("[^a-z0-9]+", "-")
-                    .replaceAll("^-+|-+$", "");
+            String slug = buildUniqueSlug(
+                    req.newWorkspaceSlug() != null && !req.newWorkspaceSlug().isBlank()
+                            ? req.newWorkspaceSlug()
+                            : req.newWorkspaceName(),
+                    null
+            );
             Tenant created = tenants.save(new Tenant(
                     UUID.randomUUID(),
                     req.newWorkspaceName().trim(),

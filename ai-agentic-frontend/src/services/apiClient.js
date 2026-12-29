@@ -282,6 +282,34 @@ export async function getAdminWorkspaces() {
   return res.json();
 }
 
+export async function listAdminOrganizations() {
+  const res = await fetch(`${BACKEND_URL}/api/auth/admin/organizations`, {
+    headers: getAuthHeaders({ Accept: 'application/json' }),
+  });
+  if (!res.ok) throw new Error(await parseErrorResponse(res, 'Failed to load organizations'));
+  return res.json();
+}
+
+export async function createAdminOrganization(payload) {
+  const res = await fetch(`${BACKEND_URL}/api/auth/admin/organizations`, {
+    method: 'POST',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json', Accept: 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseErrorResponse(res, 'Failed to create organization'));
+  return res.json();
+}
+
+export async function updateAdminOrganization(tenantId, payload) {
+  const res = await fetch(`${BACKEND_URL}/api/auth/admin/organizations/${encodeURIComponent(tenantId)}`, {
+    method: 'PATCH',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json', Accept: 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseErrorResponse(res, 'Failed to update organization'));
+  return res.json();
+}
+
 export async function createAdminClientAccount(payload) {
   const res = await fetch(`${BACKEND_URL}/api/auth/admin/users`, {
     method: 'POST',
@@ -3416,15 +3444,37 @@ export function publishBlogPost(postId, payload = {}) {
   return requestBlogStudio(`/posts/${encodeURIComponent(postId)}/publish`, { method: 'POST', body: JSON.stringify(payload) }, 'Failed to publish blog post');
 }
 
-export function regenerateBlogImage(postId, prompt = null) {
+export function regenerateBlogImage(postId, promptOrPayload = null) {
+  const payload =
+    typeof promptOrPayload === 'string'
+      ? { prompt: promptOrPayload }
+      : (promptOrPayload && typeof promptOrPayload === 'object' ? promptOrPayload : {});
   return requestBlogStudio(`/posts/${encodeURIComponent(postId)}/regenerate-image`, {
     method: 'POST',
-    body: JSON.stringify(prompt ? { prompt } : {}),
+    body: JSON.stringify(payload),
   }, 'Failed to regenerate blog image');
+}
+
+export async function uploadBlogCoverImage(postId, file, caption = '') {
+  if (!file) throw new Error('Please choose an image file');
+  const formData = new FormData();
+  formData.append('file', file);
+  if (caption) formData.append('caption', caption);
+  const res = await fetch(`${BACKEND_URL}/api/marketing/blogs/posts/${encodeURIComponent(postId)}/upload-image`, {
+    method: 'POST',
+    headers: getAuthHeaders({ Accept: 'application/json' }),
+    body: formData,
+  });
+  if (!res.ok) throw new Error(await parseErrorResponse(res, 'Failed to upload blog cover image'));
+  return res.json();
 }
 
 export function queueBlogSocialPost(postId, payload = {}) {
   return requestBlogStudio(`/posts/${encodeURIComponent(postId)}/queue-social`, { method: 'POST', body: JSON.stringify(payload) }, 'Failed to queue blog auto-post');
+}
+
+export function generateBlogSocialCopy(postId, payload = {}) {
+  return requestBlogStudio(`/posts/${encodeURIComponent(postId)}/generate-social`, { method: 'POST', body: JSON.stringify(payload) }, 'Failed to write social posts from blog');
 }
 
 export function deleteBlogPost(postId) {

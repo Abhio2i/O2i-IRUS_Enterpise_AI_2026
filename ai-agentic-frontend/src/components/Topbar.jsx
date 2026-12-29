@@ -88,14 +88,19 @@ export const Topbar = () => {
 
   const isSuperAdmin = isAuthenticated && authUser?.role === 'SUPER_ADMIN';
 
+  const refreshWorkspacesList = () => {
+    if (!isSuperAdmin) return;
+    getAdminWorkspaces()
+      .then((res) => setWorkspaces(Array.isArray(res?.workspaces) ? res.workspaces : []))
+      .catch(() => {});
+  };
+
   useEffect(() => {
     if (!isSuperAdmin) {
       setWorkspaces([]);
       return;
     }
-    getAdminWorkspaces()
-      .then((res) => setWorkspaces(Array.isArray(res?.workspaces) ? res.workspaces : []))
-      .catch(() => {});
+    refreshWorkspacesList();
   }, [isSuperAdmin, authUser?.tenantId]);
 
   const handleWorkspaceSwitch = async (targetTenantId) => {
@@ -245,9 +250,9 @@ export const Topbar = () => {
               className="btn btn-xs btn-ghost"
               onClick={() => setAdminModalOpen(true)}
               style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 30 }}
-              title="Manage client workspaces & logins"
+              title="Manage Organizations, Client Logins & Passwords"
             >
-              <Users size={13} /> Clients
+              <Users size={13} /> Orgs &amp; Users
             </button>
           </div>
         )}
@@ -506,6 +511,7 @@ export const Topbar = () => {
         open={adminModalOpen}
         onClose={() => setAdminModalOpen(false)}
         onSwitchWorkspace={handleWorkspaceSwitch}
+        onWorkspacesChanged={refreshWorkspacesList}
         activeTenantId={authUser?.tenantId}
       />
       <WorkspaceEnvModal

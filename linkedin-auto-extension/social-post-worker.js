@@ -66,7 +66,83 @@
     el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: ' ' }));
   };
 
-  window.__o2iPostLinkedInFeed = async ({ text }) => {
+  const dataUrlToPngFile = async (dataUrl, fileName = 'blog-cover.png') => {
+    if (!dataUrl || !dataUrl.startsWith('data:')) return null;
+    try {
+      const res = await fetch(dataUrl);
+      const rawBlob = await res.blob();
+      if (rawBlob.type && rawBlob.type.startsWith('image/') && !rawBlob.type.includes('svg')) {
+        const ext = rawBlob.type.includes('jpeg') ? 'jpg' : (rawBlob.type.includes('webp') ? 'webp' : 'png');
+        return new File([rawBlob], `blog-cover.${ext}`, { type: rawBlob.type });
+      }
+      // Convert SVG or generic image to PNG via canvas so LinkedIn composer accepts it
+      const img = new Image();
+      img.decoding = 'async';
+      await new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = reject;
+        img.src = dataUrl;
+      });
+      const w = img.naturalWidth || 1200;
+      const h = img.naturalHeight || 630;
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+      const pngBlob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      return pngBlob ? new File([pngBlob], fileName, { type: 'image/png' }) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const attachCoverToLinkedIn = async (dialogScope, editor, coverDataUrl) => {
+    const file = await dataUrlToPngFile(coverDataUrl);
+    if (!file) return false;
+    try {
+      let fileInput = queryAllDeep('input[type="file"][accept*="image" i], input[type="file"]', dialogScope)[0];
+      if (!fileInput) {
+        const mediaBtn = visibleButtons(dialogScope).find((b) => {
+          const t = normText(b).toLowerCase();
+          return t.includes('add media') || t.includes('add a photo') || t === 'media';
+        });
+        if (mediaBtn) {
+          mediaBtn.click();
+          await sleep(800);
+          fileInput = queryAllDeep('input[type="file"][accept*="image" i], input[type="file"]', document)[0];
+        }
+      }
+      if (fileInput) {
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        fileInput.files = dt.files;
+        fileInput.dispatchEvent(new Event('input', { bubbles: true }));
+        fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+        await sleep(2200);
+        const nextBtn = visibleButtons(document).find((b) => {
+          const t = normText(b).toLowerCase();
+          return (t === 'next' || t === 'done') && b.closest('[role="dialog"]');
+        });
+        if (nextBtn) {
+          nextBtn.click();
+          await sleep(1200);
+        }
+        return true;
+      }
+      // Fallback: paste image directly into LinkedIn editor
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      const pasteEvt = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt });
+      editor.dispatchEvent(pasteEvt);
+      await sleep(1800);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  window.__o2iPostLinkedInFeed = async ({ text, coverDataUrl }) => {
     const path = window.location.pathname.toLowerCase();
     if (path.includes('/login') || path.includes('/authwall') || path.includes('/checkpoint') || path.includes('/uas/')) {
       return { success: false, errorMessage: 'LinkedIn login required in Chrome.' };
@@ -114,9 +190,12 @@
     }
 
     insertIntoEditable(editor, text || '');
-    await sleep(1600);
+    await sleep(1200);
 
     const dialogScope = editor.closest('[role="dialog"]') || document;
+    if (coverDataUrl) {
+      await attachCoverToLinkedIn(dialogScope, editor, coverDataUrl);
+    }
     const postBtn = await waitFor(() => {
       const primary = queryAllDeep('button.share-actions__primary-action', dialogScope)
         .find((b) => !b.disabled && b.getAttribute('aria-disabled') !== 'true' && b.getBoundingClientRect().height > 0);

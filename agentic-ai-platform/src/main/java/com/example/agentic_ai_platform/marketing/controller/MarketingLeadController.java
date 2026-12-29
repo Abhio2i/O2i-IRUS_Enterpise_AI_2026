@@ -8,6 +8,7 @@ import com.example.agentic_ai_platform.marketing.repository.MarketingLeadCategor
 import com.example.agentic_ai_platform.marketing.repository.MarketingLeadChannelRepository;
 import com.example.agentic_ai_platform.marketing.repository.MarketingLeadInteractionRepository;
 import com.example.agentic_ai_platform.marketing.repository.MarketingLeadRepository;
+import com.example.agentic_ai_platform.marketing.service.TorontoLeadScraperService;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
@@ -86,21 +87,45 @@ public class MarketingLeadController {
     }
 
     private void ensureDefaultTaxonomy(UUID tenant) {
+        boolean k12 = TorontoLeadScraperService.isK12Tenant(tenant);
+        boolean drone = TorontoLeadScraperService.isDroneTenant(tenant);
         if (categoryRepository.findAllByTenantIdOrderByCreatedAtAsc(tenant).isEmpty()) {
             synchronized (("cat-" + tenant).intern()) {
                 if (categoryRepository.findAllByTenantIdOrderByCreatedAtAsc(tenant).isEmpty()) {
-                    categoryRepository.save(new MarketingLeadCategory(UUID.randomUUID(), tenant, "Command Center Vehicles", "#2563EB", "Mobile command vehicles & field units"));
-                    categoryRepository.save(new MarketingLeadCategory(UUID.randomUUID(), tenant, "Simulators", "#7C3AED", "Training & tactical simulation systems"));
-                    categoryRepository.save(new MarketingLeadCategory(UUID.randomUUID(), tenant, "Drones", "#0D9488", "Autonomous UAVs & surveillance drones"));
+                    if (k12) {
+                        categoryRepository.save(new MarketingLeadCategory(UUID.randomUUID(), tenant, "K12 - AR/VR Classroom Lab", "#2563EB", "Turnkey K-12 AR/VR classroom setups & immersive labs"));
+                        categoryRepository.save(new MarketingLeadCategory(UUID.randomUUID(), tenant, "K12 - STEM & Robotics Lab", "#7C3AED", "AI, IoT & app-based STEM robotics labs for schools"));
+                        categoryRepository.save(new MarketingLeadCategory(UUID.randomUUID(), tenant, "K12 - VR Curriculum & DIY Kits", "#0D9488", "Hands-on VR Junior & DIY STEM learning kits"));
+                        categoryRepository.save(new MarketingLeadCategory(UUID.randomUUID(), tenant, "K12 - Atal Tinkering & NEP Lab", "#D97706", "Innovation makerspaces, NEP & district school labs"));
+                    } else if (drone) {
+                        categoryRepository.save(new MarketingLeadCategory(UUID.randomUUID(), tenant, "Drone - Surveillance & Defense UAV", "#2563EB", "Perimeter security, tactical surveillance & autonomous defense UAVs"));
+                        categoryRepository.save(new MarketingLeadCategory(UUID.randomUUID(), tenant, "Drone - Industrial & Infrastructure Inspection", "#7C3AED", "Solar, powerline, pipeline, oil & gas and wind turbine UAV inspections"));
+                        categoryRepository.save(new MarketingLeadCategory(UUID.randomUUID(), tenant, "Drone - LiDAR Mapping & Surveying", "#0D9488", "Aerial photogrammetry, GIS terrain mapping & mining LiDAR surveys"));
+                        categoryRepository.save(new MarketingLeadCategory(UUID.randomUUID(), tenant, "Drone - Agriculture & Enterprise Fleet", "#D97706", "Precision agri spraying drones, BVLOS cargo & fleet deployments"));
+                    } else {
+                        categoryRepository.save(new MarketingLeadCategory(UUID.randomUUID(), tenant, "Command Center Vehicles", "#2563EB", "Mobile command vehicles & field units"));
+                        categoryRepository.save(new MarketingLeadCategory(UUID.randomUUID(), tenant, "Simulators", "#7C3AED", "Training & tactical simulation systems"));
+                        categoryRepository.save(new MarketingLeadCategory(UUID.randomUUID(), tenant, "Drones", "#0D9488", "Autonomous UAVs & surveillance drones"));
+                    }
                 }
             }
         }
         if (channelRepository.findAllByTenantIdOrderByCreatedAtAsc(tenant).isEmpty()) {
             synchronized (("chan-" + tenant).intern()) {
                 if (channelRepository.findAllByTenantIdOrderByCreatedAtAsc(tenant).isEmpty()) {
-                    channelRepository.save(new MarketingLeadChannel(UUID.randomUUID(), tenant, "Medical", "#DC2626", "Hospitals, clinics & healthcare references"));
-                    channelRepository.save(new MarketingLeadChannel(UUID.randomUUID(), tenant, "Affiliate Marketing (References)", "#D97706", "Partner, dealer & affiliate referrals"));
-                    channelRepository.save(new MarketingLeadChannel(UUID.randomUUID(), tenant, "Online Marketing", "#059669", "Website, SEO, LinkedIn & paid digital campaigns"));
+                    if (k12) {
+                        channelRepository.save(new MarketingLeadChannel(UUID.randomUUID(), tenant, "O2i K12 AR/VR Client Scraper", "#2563EB", "Automated school, principal & EdTech lead finder"));
+                        channelRepository.save(new MarketingLeadChannel(UUID.randomUUID(), tenant, "LinkedIn School Outreach", "#0A66C2", "School principals, STEM heads & directors on LinkedIn"));
+                        channelRepository.save(new MarketingLeadChannel(UUID.randomUUID(), tenant, "EdTech Tenders & RFPs", "#059669", "School board RFPs, grants & innovation lab tenders"));
+                    } else if (drone) {
+                        channelRepository.save(new MarketingLeadChannel(UUID.randomUUID(), tenant, "O2i-Drone Client Scraper", "#2563EB", "Automated enterprise drone, UAV survey & inspection lead finder"));
+                        channelRepository.save(new MarketingLeadChannel(UUID.randomUUID(), tenant, "LinkedIn UAV Outreach", "#0A66C2", "EPC, infrastructure, defense & GIS decision makers on LinkedIn"));
+                        channelRepository.save(new MarketingLeadChannel(UUID.randomUUID(), tenant, "Drone & Defense Tenders / RFPs", "#059669", "Government, defense, energy & municipal UAV tenders / RFPs"));
+                    } else {
+                        channelRepository.save(new MarketingLeadChannel(UUID.randomUUID(), tenant, "Medical", "#DC2626", "Hospitals, clinics & healthcare references"));
+                        channelRepository.save(new MarketingLeadChannel(UUID.randomUUID(), tenant, "Affiliate Marketing (References)", "#D97706", "Partner, dealer & affiliate referrals"));
+                        channelRepository.save(new MarketingLeadChannel(UUID.randomUUID(), tenant, "Online Marketing", "#059669", "Website, SEO, LinkedIn & paid digital campaigns"));
+                    }
                 }
             }
         }
@@ -182,13 +207,32 @@ public class MarketingLeadController {
     public List<Map<String, Object>> listLeads(JwtAuthenticationToken auth) {
         UUID tenant = tenantId(auth);
         ensureDefaultTaxonomy(tenant);
+        boolean hideLegacyRealEstate = TorontoLeadScraperService.isK12Tenant(tenant)
+                || TorontoLeadScraperService.isDroneTenant(tenant);
         Map<UUID, List<MarketingLeadInteraction>> interactionsByLead = interactionRepository
                 .findAllByTenantIdOrderByCreatedAtDesc(tenant).stream()
                 .collect(Collectors.groupingBy(MarketingLeadInteraction::getLeadId));
 
         return leadRepository.findAllByTenantIdOrderByUpdatedAtDesc(tenant).stream()
+                .filter(lead -> !hideLegacyRealEstate || !isLegacyHomeLead(lead))
                 .map(lead -> toLeadDto(lead, interactionsByLead.getOrDefault(lead.getId(), List.of())))
                 .toList();
+    }
+
+    private static boolean isLegacyHomeLead(MarketingLead l) {
+        String cat = (l.getCategoryName() != null ? l.getCategoryName() : "").toLowerCase(Locale.ROOT);
+        String desig = (l.getDesignation() != null ? l.getDesignation() : "").toUpperCase(Locale.ROOT);
+        String intr = (l.getInterest() != null ? l.getInterest() : "").toUpperCase(Locale.ROOT);
+        String chan = (l.getReferenceChannelName() != null ? l.getReferenceChannelName() : "").toLowerCase(Locale.ROOT);
+        String notes = (l.getNotes() != null ? l.getNotes() : "").toLowerCase(Locale.ROOT);
+        String name = (l.getName() != null ? l.getName() : "").toLowerCase(Locale.ROOT);
+        return cat.startsWith("toronto") || cat.contains("bhk") || cat.contains("real estate")
+                || desig.contains("BUY") || desig.contains("RENT") || desig.contains("SEEKER")
+                || intr.contains("BHK") || intr.contains("STUDIO") || intr.contains("BUY") || intr.contains("RENT")
+                || chan.contains("torontorenting") || chan.contains("torontorealestate") || chan.contains("toronto housing")
+                || name.contains("home seeker")
+                || notes.contains("for rent") || notes.contains("1 bedroom") || notes.contains("2 bedroom")
+                || notes.contains("3 bedroom") || notes.contains("re/max");
     }
 
     @PostMapping

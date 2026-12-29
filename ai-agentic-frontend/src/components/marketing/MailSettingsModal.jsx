@@ -173,7 +173,15 @@ export const MailSettingsModal = ({ open, onClose, onSaved }) => {
             </div>
 
             <div style={{ borderTop: '1px solid var(--border-default)', paddingTop: 10 }}>
-              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8 }}>IMAP Inbox Sync (for isolated client replies — optional override)</div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <div style={{ fontSize: 12, fontWeight: 700 }}>
+                  IMAP Inbox Sync (for isolated client replies — optional override)
+                  {meta.imapConfigured ? <span style={{ marginLeft: 8, color: '#16a34a', fontWeight: 600 }}>● Active</span> : null}
+                </div>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
+                  <input type="checkbox" checked={form.imapEnabled} onChange={(e) => setForm({ ...form, imapEnabled: e.target.checked })} /> Enable IMAP Sync
+                </label>
+              </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px 1fr 1fr', gap: 8 }}>
                 <input className="input" placeholder="IMAP Host (blank=SMTP)" value={form.imapHost} onChange={(e) => setForm({ ...form, imapHost: e.target.value })} />
                 <input className="input" type="number" placeholder="993" value={form.imapPort} onChange={(e) => setForm({ ...form, imapPort: Number(e.target.value) })} />

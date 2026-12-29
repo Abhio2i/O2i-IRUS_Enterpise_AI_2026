@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -24,8 +25,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.ObjectMapper;
 
@@ -63,7 +66,8 @@ public class MarketingBlogController {
             String tone,
             List<String> targetChannels,
             Boolean publishNow,
-            String scheduledAt
+            String scheduledAt,
+            Boolean generateImage
     ) {}
 
     public record UpdateBlogRequest(
@@ -172,10 +176,11 @@ public class MarketingBlogController {
         String tone = req != null ? req.tone() : null;
         List<String> channels = req != null ? req.targetChannels() : null;
         boolean publishNow = req != null && Boolean.TRUE.equals(req.publishNow());
+        boolean generateImage = req == null || req.generateImage() == null || Boolean.TRUE.equals(req.generateImage());
         Instant scheduledAt = parseInstantOrNull(req != null ? req.scheduledAt() : null);
 
         MarketingBlogPost created = generationService.generateAndSavePost(
-                tenant, topic, tone, channels, publishNow, scheduledAt, false);
+                tenant, topic, tone, channels, publishNow, scheduledAt, false, generateImage);
         return ResponseEntity.status(HttpStatus.CREATED).body(toPostDto(created));
     }
 
@@ -240,10 +245,87 @@ public class MarketingBlogController {
         UUID tenant = tenantId(auth);
         MarketingBlogPost post = postRepository.findByIdAndTenantId(postId, tenant)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Blog post not found"));
+        if (body != null) {
+            if (body.get("title") != null && !body.get("title").toString().isBlank()) {
+                post.setTitle(body.get("title").toString().trim());
+            }
+            if (body.get("metaDescription") != null) {
+                post.setMetaDescription(body.get("metaDescription").toString().trim());
+            }
+            if (body.get("tags") != null) {
+                post.setTags(body.get("tags").toString().trim());
+            }
+            if (body.get("htmlContent") != null && !body.get("htmlContent").toString().isBlank()) {
+                post.setHtmlContent(body.get("htmlContent").toString());
+            }
+        }
         String customPrompt = body != null && body.get("prompt") != null ? body.get("prompt").toString() : null;
         blogImageService.generateAndAttachCover(post, tenant, customPrompt);
         post.setUpdatedAt(Instant.now());
         return toPostDto(postRepository.save(post));
+    }
+
+    @PostMapping("/posts/{postId}/generate-social")
+    public Map<String, Object> generateSocialCopy(
+            @PathVariable UUID postId,
+            @RequestBody(required = false) Map<String, Object> body,
+            JwtAuthenticationToken auth) {
+        UUID tenant = tenantId(auth);
+        MarketingBlogPost post = postRepository.findByIdAndTenantId(postId, tenant)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Blog post not found"));
+        if (body != null) {
+            if (body.get("title") != null && !body.get("title").toString().isBlank()) {
+                post.setTitle(body.get("title").toString().trim());
+            }
+            if (body.get("metaDescription") != null) {
+                post.setMetaDescription(body.get("metaDescription").toString().trim());
+            }
+            if (body.get("tags") != null) {
+                post.setTags(body.get("tags").toString().trim());
+            }
+            if (body.get("htmlContent") != null && !body.get("htmlContent").toString().isBlank()) {
+                post.setHtmlContent(body.get("htmlContent").toString());
+            }
+        }
+        generationService.generateSocialCopyForPost(post, tenant);
+        post.setUpdatedAt(Instant.now());
+        return toPostDto(postRepository.save(post));
+    }
+
+    @PostMapping(value = "/posts/{postId}/upload-image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Map<String, Object> uploadCustomImage(
+            @PathVariable UUID postId,
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "caption", required = false) String caption,
+            JwtAuthenticationToken auth) {
+        UUID tenant = tenantId(auth);
+        MarketingBlogPost post = postRepository.findByIdAndTenantId(postId, tenant)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Blog post not found"));
+        if (file == null || file.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Please select an image file to upload");
+        }
+        if (file.getSize() > 10 * 1024 * 1024L) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Image must be 10MB or smaller");
+        }
+        String ct = file.getContentType() != null ? file.getContentType().toLowerCase(java.util.Locale.ROOT) : "";
+        String fname = file.getOriginalFilename() != null ? file.getOriginalFilename().toLowerCase(java.util.Locale.ROOT) : "";
+        if (!ct.startsWith("image/") && !(fname.endsWith(".png") || fname.endsWith(".jpg") || fname.endsWith(".jpeg") || fname.endsWith(".webp") || fname.endsWith(".gif") || fname.endsWith(".svg"))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only PNG, JPG, WebP, GIF, or SVG images are supported");
+        }
+        if (ct.isBlank() || !ct.startsWith("image/")) {
+            if (fname.endsWith(".jpg") || fname.endsWith(".jpeg")) ct = "image/jpeg";
+            else if (fname.endsWith(".webp")) ct = "image/webp";
+            else if (fname.endsWith(".gif")) ct = "image/gif";
+            else if (fname.endsWith(".svg")) ct = "image/svg+xml";
+            else ct = "image/png";
+        }
+        try {
+            blogImageService.attachCustomCover(post, file.getBytes(), ct, caption);
+            post.setUpdatedAt(Instant.now());
+            return toPostDto(postRepository.save(post));
+        } catch (Exception e) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed saving custom blog image: " + e.getMessage());
+        }
     }
 
     @DeleteMapping("/posts/{postId}")

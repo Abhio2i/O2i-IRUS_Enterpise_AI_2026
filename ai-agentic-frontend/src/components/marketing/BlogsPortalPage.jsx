@@ -26,8 +26,18 @@ const parseTags = (raw) => {
 
 const resolveBlogCoverSrc = (post) => {
   if (!post?.coverImageUrl || !post?.slug) return '';
-  const v = post.updatedAt ? `?v=${encodeURIComponent(post.updatedAt)}` : '';
-  return `${BACKEND_URL}/api/public/blogs/${encodeURIComponent(post.slug)}/cover${v}`;
+  const v = post.updatedAt || Date.now();
+  return `${BACKEND_URL}/api/public/blogs/${encodeURIComponent(post.slug)}/cover?v=${encodeURIComponent(v)}`;
+};
+
+const normalizeHtmlCoverSrc = (html, post) => {
+  if (!html) return '';
+  const freshSrc = resolveBlogCoverSrc(post);
+  if (!freshSrc) return html;
+  return html.replace(
+    /(<img\b[^>]*\bsrc\s*=\s*["'])[^"']*\/api\/public\/blogs\/[^"']*\/cover(?:\?[^"']*)?(["'])/gi,
+    `$1${freshSrc}$2`
+  );
 };
 
 export const BlogsPortalPage = () => {
@@ -218,7 +228,7 @@ export const BlogsPortalPage = () => {
               <div
                 className="blog-article-prose"
                 style={{ fontSize: 15.5, lineHeight: 1.82, color: 'var(--text-primary)' }}
-                dangerouslySetInnerHTML={{ __html: activeArticle.htmlContent }}
+                dangerouslySetInnerHTML={{ __html: normalizeHtmlCoverSrc(activeArticle.htmlContent, activeArticle) }}
               />
             </>
           )}

@@ -14,7 +14,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Ensures the Super Admin + 5 Marketing Client starter accounts exist once after Flyway V18.
+ * Ensures the Super Admin + 6 Marketing Client starter accounts exist once after Flyway V18/V25.
  * Never overwrites existing passwords so resets from Super Admin UI stay persistent.
  */
 @Component
@@ -29,7 +29,8 @@ public class WorkspaceSeeder implements ApplicationRunner {
             new SeedUser(UUID.fromString("22222222-2222-2222-2222-222222222202"), "Gold Jewellery", "gold@o2i.tech", "Gold Jewellery", "Gold@2026!", "MARKETING_CLIENT"),
             new SeedUser(UUID.fromString("22222222-2222-2222-2222-222222222203"), "O2i - K12 AR VR", "k12arvr@o2i.tech", "O2i - K12 AR VR", "K12ArVr@2026!", "MARKETING_CLIENT"),
             new SeedUser(UUID.fromString("22222222-2222-2222-2222-222222222204"), "Spreading Smiles", "spreadingsmiles@o2i.tech", "Spreading Smiles", "Smiles@2026!", "MARKETING_CLIENT"),
-            new SeedUser(UUID.fromString("22222222-2222-2222-2222-222222222205"), "O2i - Defense - Health Care", "defensehealth@o2i.tech", "O2i - Defense - Health Care", "Defense@2026!", "MARKETING_CLIENT")
+            new SeedUser(UUID.fromString("22222222-2222-2222-2222-222222222205"), "O2i - Defense - Health Care", "defensehealth@o2i.tech", "O2i - Defense - Health Care", "Defense@2026!", "MARKETING_CLIENT"),
+            new SeedUser(UUID.fromString("22222222-2222-2222-2222-222222222206"), "O2i-Drone", "drone@o2i.tech", "O2i-Drone", "Drone@2026!", "MARKETING_CLIENT")
     );
 
     private final TenantRepository tenants;

@@ -28,6 +28,7 @@ import org.springframework.stereotype.Service;
 public class TenantMailService {
 
     public static final UUID DEFENSE_HEALTHCARE_TENANT_ID = UUID.fromString("22222222-2222-2222-2222-222222222205");
+    public static final UUID O2I_DRONE_TENANT_ID = UUID.fromString("22222222-2222-2222-2222-222222222206");
 
     public record ResolvedMailContext(
             JavaMailSender sender,
@@ -201,9 +202,11 @@ public class TenantMailService {
                 return new ResolvedImapContext(cfg.isImapEnabled(), true, host, port, user, pass, defaultImapFolder);
             }
         }
-        // Only O2i - Defense - Health Care inherits the legacy .env IMAP inbox unless another workspace adds its own IMAP in UI Env
-        boolean isDefenseHealthcare = DEFENSE_HEALTHCARE_TENANT_ID.equals(tenantId);
-        boolean ok = isDefenseHealthcare && defaultImapEnabled
+        // O2i Master, O2i - Defense - Health Care, and O2i-Drone inherit the .env IMAP inbox unless another workspace adds its own IMAP in UI Env
+        boolean allowDefaultImap = AuthService.DEFAULT_MASTER_TENANT_ID.equals(tenantId)
+                || DEFENSE_HEALTHCARE_TENANT_ID.equals(tenantId)
+                || O2I_DRONE_TENANT_ID.equals(tenantId);
+        boolean ok = allowDefaultImap && defaultImapEnabled
                 && hasText(defaultImapHost) && hasText(defaultImapUsername) && hasText(defaultImapPassword);
         return new ResolvedImapContext(ok, false, defaultImapHost, defaultImapPort, defaultImapUsername, defaultImapPassword, defaultImapFolder);
     }
@@ -282,7 +285,8 @@ public class TenantMailService {
         m.put("imapPort", cfg != null && cfg.getImapPort() != null ? cfg.getImapPort() : 993);
         m.put("imapUsername", cfg != null ? safeTrim(cfg.getImapUsername()) : "");
         m.put("hasImapPassword", cfg != null && hasText(cfg.getImapPassword()));
-        m.put("imapEnabled", imap.enabled());
+        m.put("imapConfigured", imap.enabled());
+        m.put("imapEnabled", cfg == null || cfg.isImapEnabled());
         m.put("dedicatedImap", imap.dedicatedMailbox());
         m.put("chatbotConfigured", chat.configured());
         m.put("chatbotApiUrl", cfg != null ? safeTrim(cfg.getChatbotApiUrl()) : (chat.configured() ? chat.baseUrl() : ""));

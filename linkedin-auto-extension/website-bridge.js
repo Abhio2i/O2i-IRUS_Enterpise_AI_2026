@@ -37,12 +37,12 @@
     if (msg.type === 'O2I_EXT_PING') {
       const ctx = getAuthContext();
       chrome.runtime.sendMessage(
-        { action: 'PING', ...(ctx || {}), backendUrl: msg.backendUrl || ctx?.backendUrl },
+        { action: 'PING', ...(ctx || {}), token: msg.token || ctx?.token || '', backendUrl: msg.backendUrl || ctx?.backendUrl },
         (resp) => {
           if (chrome.runtime.lastError) return;
           window.postMessage({
             type: 'O2I_EXT_PONG',
-            version: '1.0.8',
+            version: '1.0.9',
             running: Boolean(resp?.running),
             activeCampaignId: resp?.activeCampaignId || null,
             lastStatus: resp?.lastStatus || '',

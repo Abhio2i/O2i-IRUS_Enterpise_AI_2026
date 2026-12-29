@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useSelector } from 'react-redux';
 import {
   Radar, Search, Download, RefreshCw, Loader2, ExternalLink, CheckCircle2,
-  AlertCircle, Trash2, UserPlus, Home, MapPin, DollarSign, Flame, Clock,
+  AlertCircle, Trash2, UserPlus, Home, GraduationCap, MapPin, DollarSign, Flame, Clock,
   Phone, Mail, MessageCircle, Copy, Sparkles, Send
 } from 'lucide-react';
 import {
@@ -19,11 +20,47 @@ import {
 import { PaginationBar } from './PaginationBar';
 
 const BHK_OPTIONS = ['1BHK', '2BHK', '3BHK', 'STUDIO'];
+const K12_OPTIONS = [
+  { id: 'AR_VR_LAB', label: 'AR/VR Lab' },
+  { id: 'STEM_ROBOTICS', label: 'STEM & Robotics' },
+  { id: 'VR_CURRICULUM', label: 'VR Course & Kits' },
+  { id: 'ATL_NEP_LAB', label: 'ATL / NEP 2020' },
+];
+const DRONE_OPTIONS = [
+  { id: 'SURVEILLANCE_UAV', label: 'Surveillance UAV' },
+  { id: 'INDUSTRIAL_INSPECTION', label: 'Industrial Inspection' },
+  { id: 'MAPPING_LIDAR', label: 'LiDAR & Mapping' },
+  { id: 'AGRI_DRONE', label: 'Agri & Fleet' },
+];
 
-const buildDefaultDraft = (item) => {
+const buildDefaultDraft = (item, mode = 'REAL_ESTATE') => {
   if (item.outreachDraft && item.outreachDraft.trim()) return item.outreachDraft;
   const rawName = (item.authorName || '').trim();
-  const greet = rawName && !rawName.startsWith('u/') && !rawName.includes('.') ? rawName.split('(')[0].trim() : 'there';
+  const isK12 = mode === 'K12_AR_VR' || mode === true;
+  const isDrone = mode === 'O2I_DRONE';
+  const greet = rawName && !rawName.startsWith('u/') && !rawName.includes('.')
+    ? rawName.split(/[-|@(]/)[0].trim()
+    : (isK12 ? 'Principal / Team' : (isDrone ? 'Operations Team' : 'there'));
+  if (isK12) {
+    const solMap = {
+      AR_VR_LAB: 'Turnkey K-12 AR/VR Classroom Labs',
+      STEM_ROBOTICS: 'AI, IoT & App-Based STEM Robotics Labs',
+      VR_CURRICULUM: 'Hands-On Virtual Reality Course Junior & DIY STEM Kits',
+      ATL_NEP_LAB: 'NEP 2020 & Atal Tinkering (ATL) AR/VR Innovation Labs',
+    };
+    const sol = solMap[item.bhkType] || 'K-12 AR/VR & STEM Robotics Labs';
+    return `Hello ${greet}, at O2i (Oxygen to Innovation — https://o2i.tech/) we help schools deploy ${sol} where students build and learn through immersive 3D/VR, AI & IoT. Happy to share a quick demo & campus rollout plan for ${item.city || 'your school'}!`;
+  }
+  if (isDrone) {
+    const droneSolMap = {
+      SURVEILLANCE_UAV: 'Autonomous Surveillance, Perimeter Security & Defense UAV Systems',
+      INDUSTRIAL_INSPECTION: 'Autonomous Thermal & Optical Industrial Inspection Drones',
+      MAPPING_LIDAR: 'RTK & LiDAR Aerial Mapping / Surveying UAV Systems',
+      AGRI_DRONE: 'High-Payload Precision Agriculture & Enterprise Drone Fleets',
+    };
+    const sol = droneSolMap[item.bhkType] || 'Autonomous Surveillance & Industrial UAV Systems';
+    return `Hello ${greet}, at O2i-Drone we deliver ${sol} built for field autonomy, live telemetry, and measurable ROI${item.city ? ` in ${item.city}` : ''}. Happy to share technical specs or arrange a live flight demo!`;
+  }
   const unit = item.bhkType && item.bhkType !== 'OTHER' ? `${item.bhkType} condo/apartment` : 'Toronto home';
   const action = item.intentType === 'BUY' ? 'buy' : 'rent';
   const area = item.city || 'Toronto';
@@ -31,7 +68,7 @@ const buildDefaultDraft = (item) => {
   return `Hi ${greet}, I saw your post looking to ${action} a ${unit} in ${area}${budgetTxt}. I'm with RE/MAX Toronto and can share matching listings right away — let me know if you'd like details!`;
 };
 
-const getPlatformTarget = (item, draftMsg) => {
+const getPlatformTarget = (item, draftMsg, mode = 'REAL_ESTATE') => {
   const url = (item.authorProfileUrl || item.sourceUrl || '').trim();
   const lower = `${item.source || ''} ${url}`.toLowerCase();
 
@@ -47,8 +84,9 @@ const getPlatformTarget = (item, draftMsg) => {
   if (lower.includes('reddit.com') || (item.authorName || '').includes('u/')) {
     const match = (item.authorProfileUrl || item.authorName || '').match(/u\/([A-Za-z0-9_-]+)/);
     const uname = match ? match[1] : '';
+    const brandSubj = mode === 'O2I_DRONE' ? 'O2i-Drone' : (mode === 'K12_AR_VR' ? 'O2i K-12 AR/VR' : 'RE/MAX Toronto');
     const redditDmUrl = uname
-      ? `https://www.reddit.com/message/compose/?to=${encodeURIComponent(uname)}&subject=${encodeURIComponent(`RE/MAX Toronto · ${item.bhkType || ''} ${item.city || ''}`)}&message=${encodeURIComponent(draftMsg || '')}`
+      ? `https://www.reddit.com/message/compose/?to=${encodeURIComponent(uname)}&subject=${encodeURIComponent(`${brandSubj} · ${item.bhkType || ''} ${item.city || ''}`)}&message=${encodeURIComponent(draftMsg || '')}`
       : (item.sourceUrl || item.authorProfileUrl);
     return {
       platform: 'Reddit',
@@ -113,8 +151,15 @@ const getPlatformTarget = (item, draftMsg) => {
 };
 
 export const LeadScraperPage = () => {
+  const authUser = useSelector((s) => s.auth.user);
   const [config, setConfig] = useState(null);
   const [stats, setStats] = useState({ total: 0, bhk1: 0, bhk2: 0, bhk3: 0, hot: 0, syncedToCrm: 0 });
+  const scraperMode = config?.mode || stats?.mode || (
+    authUser?.tenantSlug === 'k12-ar-vr' ? 'K12_AR_VR'
+      : (authUser?.tenantSlug === 'o2i-drone' ? 'O2I_DRONE' : 'REAL_ESTATE')
+  );
+  const isK12Mode = scraperMode === 'K12_AR_VR';
+  const isDroneMode = scraperMode === 'O2I_DRONE';
   const [items, setItems] = useState([]);
   const [draftsById, setDraftsById] = useState({});
   const [regenId, setRegenId] = useState('');
@@ -133,10 +178,20 @@ export const LeadScraperPage = () => {
   const [pageSize, setPageSize] = useState(12);
 
   // Config draft fields
-  const [city, setCity] = useState('Toronto, Canada');
-  const [selectedBhks, setSelectedBhks] = useState(['1BHK', '2BHK', '3BHK']);
+  const initK12 = authUser?.tenantSlug === 'k12-ar-vr';
+  const initDrone = authUser?.tenantSlug === 'o2i-drone';
+  const [city, setCity] = useState(initDrone ? 'India & Toronto, Canada' : 'Toronto, Canada');
+  const [selectedBhks, setSelectedBhks] = useState(
+    initK12
+      ? ['AR_VR_LAB', 'STEM_ROBOTICS', 'VR_CURRICULUM', 'ATL_NEP_LAB']
+      : (initDrone ? ['SURVEILLANCE_UAV', 'INDUSTRIAL_INSPECTION', 'MAPPING_LIDAR', 'AGRI_DRONE'] : ['1BHK', '2BHK', '3BHK'])
+  );
   const [intentType, setIntentType] = useState('ALL');
-  const [subreddits, setSubreddits] = useState('TorontoRealEstate,RealEstateCanada,PersonalFinanceCanada,TorontoRenting,askTO,MortgagesCanada');
+  const [subreddits, setSubreddits] = useState(
+    initK12
+      ? 'OntarioTeachers,edtech,k12sysadmin,Teachers,CanadianTeachers'
+      : (initDrone ? 'UAV,drones,CommercialDrones,surveying,gis' : 'TorontoRealEstate,RealEstateCanada,PersonalFinanceCanada,TorontoRenting,askTO,MortgagesCanada')
+  );
   const [autoSaveToCrm, setAutoSaveToCrm] = useState(true);
   const [autoEnabled, setAutoEnabled] = useState(true);
 
@@ -153,11 +208,11 @@ export const LeadScraperPage = () => {
     }
   };
 
-  const syncDraftState = (list) => {
+  const syncDraftState = (list, modeArg = scraperMode) => {
     setDraftsById((prev) => {
       const next = { ...prev };
       list.forEach((it) => {
-        if (!next[it.id]) next[it.id] = buildDefaultDraft(it);
+        if (!next[it.id]) next[it.id] = buildDefaultDraft(it, modeArg);
       });
       return next;
     });
@@ -170,16 +225,27 @@ export const LeadScraperPage = () => {
         getLeadScraperConfig(),
         listScrapedLeads({ bhk: bhkFilter, intent: intentFilter, q: searchQ, sort: sortBy }),
       ]);
+      const detectedMode = cfg?.mode || res?.stats?.mode || (
+        authUser?.tenantSlug === 'k12-ar-vr' ? 'K12_AR_VR'
+          : (authUser?.tenantSlug === 'o2i-drone' ? 'O2I_DRONE' : 'REAL_ESTATE')
+      );
       if (cfg) {
         setConfig(cfg);
         if (syncConfigFields) {
-          setCity(cfg.city || 'Toronto, Canada');
-          const arr = (cfg.bhkTypes || '1BHK,2BHK,3BHK').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
+          setCity(cfg.city || (detectedMode === 'O2I_DRONE' ? 'India & Toronto, Canada' : 'Toronto, Canada'));
+          const fallbackChips = detectedMode === 'K12_AR_VR'
+            ? 'AR_VR_LAB,STEM_ROBOTICS,VR_CURRICULUM,ATL_NEP_LAB'
+            : (detectedMode === 'O2I_DRONE' ? 'SURVEILLANCE_UAV,INDUSTRIAL_INSPECTION,MAPPING_LIDAR,AGRI_DRONE' : '1BHK,2BHK,3BHK');
+          const arr = (cfg.bhkTypes || fallbackChips).split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
           if (arr.length > 0) setSelectedBhks(arr);
           const cfgIntent = cfg.intentType || 'ALL';
           setIntentType(cfgIntent);
           setIntentFilter(cfgIntent);
-          setSubreddits(cfg.subreddits || 'TorontoRealEstate,RealEstateCanada,PersonalFinanceCanada,TorontoRenting,askTO,MortgagesCanada');
+          setSubreddits(cfg.subreddits || (
+            detectedMode === 'K12_AR_VR'
+              ? 'OntarioTeachers,edtech,k12sysadmin,Teachers,CanadianTeachers'
+              : (detectedMode === 'O2I_DRONE' ? 'UAV,drones,CommercialDrones,surveying,gis' : 'TorontoRealEstate,RealEstateCanada,PersonalFinanceCanada,TorontoRenting,askTO,MortgagesCanada')
+          ));
           setAutoSaveToCrm(cfg.autoSaveToCrm !== false);
           setAutoEnabled(Boolean(cfg.enabled));
         }
@@ -187,7 +253,7 @@ export const LeadScraperPage = () => {
       const list = Array.isArray(res?.items) ? res.items : [];
       setStats(res?.stats || { total: 0, bhk1: 0, bhk2: 0, bhk3: 0, hot: 0, syncedToCrm: 0 });
       setItems(list);
-      syncDraftState(list);
+      syncDraftState(list, detectedMode);
     } catch (e) {
       showMsg(e.message || 'Could not load lead finder data', true);
     } finally {
@@ -218,8 +284,12 @@ export const LeadScraperPage = () => {
   const processedItems = useMemo(() => {
     const q = searchQ.trim().toLowerCase();
     const list = items.filter((it) => {
-      if (bhkFilter !== 'ALL' && (it.bhkType || '').toUpperCase() !== bhkFilter) return false;
+      const itTrack = (it.bhkType || '').toUpperCase();
       const itIntent = (it.intentType || '').toUpperCase();
+      if ((isK12Mode || isDroneMode) && (['1BHK', '2BHK', '3BHK', 'STUDIO'].includes(itTrack) || ['BUY', 'RENT', 'INVEST'].includes(itIntent))) {
+        return false;
+      }
+      if (bhkFilter !== 'ALL' && itTrack !== bhkFilter) return false;
       if (intentFilter === 'BUY') {
         if (itIntent !== 'BUY' && itIntent !== 'INVEST') return false;
       } else if (intentFilter !== 'ALL' && itIntent !== intentFilter) {
@@ -245,10 +315,26 @@ export const LeadScraperPage = () => {
         const aRent = (a.intentType || '').toUpperCase() === 'RENT' ? 0 : 1;
         const bRent = (b.intentType || '').toUpperCase() === 'RENT' ? 0 : 1;
         if (aRent !== bRent) return aRent - bRent;
+      } else if (sortBy === 'SCHOOL_FIRST') {
+        const aSch = (a.intentType || '').toUpperCase() === 'SCHOOL' ? 0 : 1;
+        const bSch = (b.intentType || '').toUpperCase() === 'SCHOOL' ? 0 : 1;
+        if (aSch !== bSch) return aSch - bSch;
+      } else if (sortBy === 'PARTNER_FIRST') {
+        const aPart = (a.intentType || '').toUpperCase() === 'PARTNER' ? 0 : 1;
+        const bPart = (b.intentType || '').toUpperCase() === 'PARTNER' ? 0 : 1;
+        if (aPart !== bPart) return aPart - bPart;
+      } else if (sortBy === 'ENTERPRISE_FIRST') {
+        const aEnt = (a.intentType || '').toUpperCase() === 'ENTERPRISE' ? 0 : 1;
+        const bEnt = (b.intentType || '').toUpperCase() === 'ENTERPRISE' ? 0 : 1;
+        if (aEnt !== bEnt) return aEnt - bEnt;
+      } else if (sortBy === 'TENDER_FIRST') {
+        const aTen = (a.intentType || '').toUpperCase() === 'TENDER' ? 0 : 1;
+        const bTen = (b.intentType || '').toUpperCase() === 'TENDER' ? 0 : 1;
+        if (aTen !== bTen) return aTen - bTen;
       }
       return (b.urgencyScore ?? 0) - (a.urgencyScore ?? 0);
     });
-  }, [items, bhkFilter, intentFilter, searchQ, sortBy]);
+  }, [items, bhkFilter, intentFilter, searchQ, sortBy, isK12Mode, isDroneMode]);
 
   const totalPages = Math.max(1, Math.ceil(processedItems.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -261,13 +347,18 @@ export const LeadScraperPage = () => {
     setSelectedBhks((prev) => (prev.includes(b) ? prev.filter((x) => x !== b) : [...prev, b]));
   };
 
+  const defaultLocForMode = isDroneMode ? 'India & Toronto, Canada' : 'Toronto, Canada';
+  const defaultTracksForMode = isK12Mode
+    ? 'AR_VR_LAB,STEM_ROBOTICS,VR_CURRICULUM,ATL_NEP_LAB'
+    : (isDroneMode ? 'SURVEILLANCE_UAV,INDUSTRIAL_INSPECTION,MAPPING_LIDAR,AGRI_DRONE' : '1BHK,2BHK,3BHK');
+
   const handleSaveConfig = async () => {
     setSavingCfg(true);
     try {
       const updated = await updateLeadScraperConfig({
         enabled: autoEnabled,
-        city: city.trim() || 'Toronto, Canada',
-        bhkTypes: selectedBhks.length > 0 ? selectedBhks.join(',') : '1BHK,2BHK,3BHK',
+        city: city.trim() || defaultLocForMode,
+        bhkTypes: selectedBhks.length > 0 ? selectedBhks.join(',') : defaultTracksForMode,
         intentType,
         subreddits: subreddits.trim(),
         autoSaveToCrm,
@@ -285,8 +376,8 @@ export const LeadScraperPage = () => {
     setScanning(true);
     try {
       const res = await scanLeadScraperNow({
-        city: city.trim() || 'Toronto, Canada',
-        bhkTypes: selectedBhks.length > 0 ? selectedBhks.join(',') : '1BHK,2BHK,3BHK',
+        city: city.trim() || defaultLocForMode,
+        bhkTypes: selectedBhks.length > 0 ? selectedBhks.join(',') : defaultTracksForMode,
         intentType,
         subreddits: subreddits.trim(),
         autoSaveToCrm,
@@ -294,7 +385,7 @@ export const LeadScraperPage = () => {
       });
       await loadAll(false);
       setPage(1);
-      showMsg(res?.summary || 'Toronto lead scan completed.');
+      showMsg(res?.summary || (isK12Mode ? 'K-12 AR/VR client scan completed.' : (isDroneMode ? 'O2i-Drone UAV client scan completed.' : 'Toronto lead scan completed.')));
     } catch (e) {
       showMsg(e.message || 'Scan failed', true);
     } finally {
@@ -319,8 +410,8 @@ export const LeadScraperPage = () => {
   };
 
   const handleCopyAndOpenPlatform = async (item) => {
-    const msg = draftsById[item.id] ?? buildDefaultDraft(item);
-    const target = getPlatformTarget(item, msg);
+    const msg = draftsById[item.id] ?? buildDefaultDraft(item, scraperMode);
+    const target = getPlatformTarget(item, msg, scraperMode);
     const rawUrl = (target.openUrl || item.sourceUrl || '').trim();
     const safeUrl = rawUrl && !/^https?:\/\//i.test(rawUrl) ? `https://${rawUrl}` : rawUrl;
     if (safeUrl) {
@@ -331,9 +422,10 @@ export const LeadScraperPage = () => {
   };
 
   const handleOpenWhatsApp = async (item) => {
-    const msg = draftsById[item.id] ?? buildDefaultDraft(item);
+    const msg = draftsById[item.id] ?? buildDefaultDraft(item, scraperMode);
     const digits = (item.contactPhone || '').replace(/[^0-9]/g, '');
-    const waNum = digits.length === 10 ? `1${digits}` : digits;
+    const isIndiaLoc = (item.city || city || '').toLowerCase().includes('india');
+    const waNum = digits.length === 10 ? `${isIndiaLoc ? '91' : '1'}${digits}` : digits;
     window.open(`https://wa.me/${waNum}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
     await copyTextToClipboard(msg);
   };
@@ -368,7 +460,7 @@ export const LeadScraperPage = () => {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'toronto-real-estate-leads.csv';
+      a.download = isK12Mode ? 'o2i-k12-arvr-clients.csv' : (isDroneMode ? 'o2i-drone-clients.csv' : 'toronto-real-estate-leads.csv');
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -392,10 +484,22 @@ export const LeadScraperPage = () => {
       {/* Header */}
       <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12, marginBottom: 18 }}>
         <div>
-          <div className="page-tag">Marketing · Real Estate Intent Scraper (Option A)</div>
-          <h2 style={{ margin: '4px 0 6px' }}>Toronto Lead Finder (1BHK / 2BHK / 3BHK)</h2>
+          <div className="page-tag">
+            {isK12Mode
+              ? 'O2i - K12 AR VR · EdTech Client Scraper (o2i.tech)'
+              : (isDroneMode ? 'O2i-Drone · Autonomous UAV & Drone Client Scraper' : 'Marketing · Real Estate Intent Scraper (Option A)')}
+          </div>
+          <h2 style={{ margin: '4px 0 6px' }}>
+            {isK12Mode
+              ? 'O2i K-12 AR/VR & STEM Client Finder'
+              : (isDroneMode ? 'O2i-Drone Autonomous UAV & Enterprise Client Finder' : 'Toronto Lead Finder (1BHK / 2BHK / 3BHK)')}
+          </h2>
           <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
-            Pulls live <strong>Buy &amp; Rent</strong> seekers (name, phone/email when shared, BHK &amp; budget) from Reddit, Facebook Groups, RedFlagDeals, UrbanToronto, X &amp; Kijiji — plus 1-click AI draft copy &amp; direct reply.
+            {isK12Mode
+              ? <>Finds CBSE/ICSE/IB <strong>Schools, Principals &amp; School Chains</strong> looking for <strong>AR/VR Labs, AI &amp; Robotics, DIY IoT Kits &amp; NEP/ATL Labs</strong> (<a href="https://o2i.tech/" target="_blank" rel="noreferrer" style={{ color: '#2563eb' }}>o2i.tech</a>) — with email/phone extraction, LinkedIn links &amp; 1-click AI outreach.</>
+              : (isDroneMode
+                ? <>Discovers enterprise buyers, EPC/infrastructure teams, agriculture fleets &amp; tenders looking for <strong>Surveillance UAVs, Industrial Inspection, LiDAR Mapping &amp; Agri Drones</strong> — with email/phone extraction, LinkedIn profiles &amp; 1-click AI outreach.</>
+                : <>Pulls live <strong>Buy &amp; Rent</strong> seekers (name, phone/email when shared, BHK &amp; budget) from Reddit, Facebook Groups, RedFlagDeals, UrbanToronto, X &amp; Kijiji — plus 1-click AI draft copy &amp; direct reply.</>)}
           </p>
         </div>
 
@@ -417,7 +521,9 @@ export const LeadScraperPage = () => {
             disabled={scanning}
           >
             {scanning ? <Loader2 size={13} className="spin" /> : <Radar size={13} />}
-            {scanning ? 'Scanning Toronto...' : 'Scan Toronto Leads Now'}
+            {scanning
+              ? (isK12Mode ? 'Scanning Schools & EdTech...' : (isDroneMode ? 'Scanning UAV & Drone Buyers...' : 'Scanning Toronto...'))
+              : (isK12Mode ? 'Scan K12 Clients Now' : (isDroneMode ? 'Scan Drone Clients Now' : 'Scan Toronto Leads Now'))}
           </button>
         </div>
       </div>
@@ -435,33 +541,86 @@ export const LeadScraperPage = () => {
 
       {/* KPI Strip */}
       <div className="stats-grid cols-4" style={{ marginBottom: 16 }}>
-        <div className="stat-card">
-          <div className="stat-label">Total Toronto Seekers</div>
-          <div className="stat-value">{stats.total ?? 0}</div>
-          <div className="stat-desc">Buy: {stats.buy ?? 0} · Rent: {stats.rent ?? 0} · {stats.syncedToCrm ?? 0} in Leads</div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-label">1BHK / 1BR Seekers</div>
-          <div className="stat-value" style={{ color: '#2563eb' }}>{stats.bhk1 ?? 0}</div>
-          <div className="stat-desc">1-Bedroom apartments &amp; condos</div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-label">2BHK / 2BR Seekers</div>
-          <div className="stat-value" style={{ color: '#7c3aed' }}>{stats.bhk2 ?? 0}</div>
-          <div className="stat-desc">2-Bedroom condos &amp; suites</div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-label">3BHK+ &amp; High Urgency</div>
-          <div className="stat-value" style={{ color: '#ea580c' }}>{stats.bhk3 ?? 0} / {stats.hot ?? 0} HOT</div>
-          <div className="stat-desc">Family units &amp; urgent movers</div>
-        </div>
+        {isK12Mode ? (
+          <>
+            <div className="stat-card">
+              <div className="stat-label">Total K-12 Client Leads</div>
+              <div className="stat-value">{stats.total ?? 0}</div>
+              <div className="stat-desc">Schools: {stats.schools ?? 0} · Partners/RFPs: {stats.partners ?? 0} · {stats.syncedToCrm ?? 0} in Leads</div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-label">AR/VR Classroom Labs</div>
+              <div className="stat-value" style={{ color: '#2563eb' }}>{stats.arVrLab ?? 0}</div>
+              <div className="stat-desc">Virtual &amp; Augmented Reality school labs</div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-label">STEM &amp; Robotics Labs</div>
+              <div className="stat-value" style={{ color: '#7c3aed' }}>{stats.stemRobotics ?? 0}</div>
+              <div className="stat-desc">AI, IoT &amp; app-based robotics labs</div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-label">VR Course / ATL &amp; HOT</div>
+              <div className="stat-value" style={{ color: '#ea580c' }}>{(stats.vrCurriculum ?? 0) + (stats.atlNep ?? 0)} / {stats.hot ?? 0} HOT</div>
+              <div className="stat-desc">VR Junior kits, ATL/NEP 2020 &amp; tenders</div>
+            </div>
+          </>
+        ) : isDroneMode ? (
+          <>
+            <div className="stat-card">
+              <div className="stat-label">Total Drone Prospects</div>
+              <div className="stat-value">{stats.total ?? 0}</div>
+              <div className="stat-desc">Buyers: {stats.enterpriseBuyers ?? 0} · Tenders/RFPs: {stats.tenders ?? 0} · {stats.syncedToCrm ?? 0} in Leads</div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-label">Surveillance &amp; Defense UAV</div>
+              <div className="stat-value" style={{ color: '#2563eb' }}>{stats.surveillanceUav ?? 0}</div>
+              <div className="stat-desc">Autonomous perimeter &amp; tactical UAVs</div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-label">Inspection &amp; LiDAR</div>
+              <div className="stat-value" style={{ color: '#7c3aed' }}>{(stats.industrialInspection ?? 0) + (stats.mappingLidar ?? 0)}</div>
+              <div className="stat-desc">Industrial inspection ({stats.industrialInspection ?? 0}) &amp; LiDAR ({stats.mappingLidar ?? 0})</div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-label">Agri Fleet &amp; HOT Leads</div>
+              <div className="stat-value" style={{ color: '#ea580c' }}>{stats.agriDrone ?? 0} / {stats.hot ?? 0} HOT</div>
+              <div className="stat-desc">Precision agri &amp; high-urgency buyers</div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="stat-card">
+              <div className="stat-label">Total Toronto Seekers</div>
+              <div className="stat-value">{stats.total ?? 0}</div>
+              <div className="stat-desc">Buy: {stats.buy ?? 0} · Rent: {stats.rent ?? 0} · {stats.syncedToCrm ?? 0} in Leads</div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-label">1BHK / 1BR Seekers</div>
+              <div className="stat-value" style={{ color: '#2563eb' }}>{stats.bhk1 ?? 0}</div>
+              <div className="stat-desc">1-Bedroom apartments &amp; condos</div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-label">2BHK / 2BR Seekers</div>
+              <div className="stat-value" style={{ color: '#7c3aed' }}>{stats.bhk2 ?? 0}</div>
+              <div className="stat-desc">2-Bedroom condos &amp; suites</div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-label">3BHK+ &amp; High Urgency</div>
+              <div className="stat-value" style={{ color: '#ea580c' }}>{stats.bhk3 ?? 0} / {stats.hot ?? 0} HOT</div>
+              <div className="stat-desc">Family units &amp; urgent movers</div>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Scraper Config Card */}
       <div className="card" style={{ padding: 16, marginBottom: 16 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 10 }}>
           <div style={{ fontSize: 13.5, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 7 }}>
-            <Home size={15} color="#2563eb" /> Target Configuration (Toronto, GTA)
+            {isK12Mode ? <GraduationCap size={16} color="#2563eb" /> : (isDroneMode ? <Radar size={16} color="#2563eb" /> : <Home size={15} color="#2563eb" />)}
+            {isK12Mode
+              ? 'K-12 AR/VR & STEM Target Configuration (o2i.tech)'
+              : (isDroneMode ? 'O2i-Drone UAV & Enterprise Target Configuration' : 'Target Configuration (Toronto, GTA)')}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 14, fontSize: 12, flexWrap: 'wrap' }}>
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontWeight: 700, color: autoEnabled ? '#16a34a' : 'var(--text-secondary)' }}>
@@ -480,19 +639,21 @@ export const LeadScraperPage = () => {
 
         <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1.6fr 0.9fr 1.8fr', gap: 10, alignItems: 'end' }}>
           <div>
-            <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)' }}>City / Metro</label>
+            <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)' }}>{(isK12Mode || isDroneMode) ? 'Target Region / Cities' : 'City / Metro'}</label>
             <input className="input" value={city} onChange={(e) => setCity(e.target.value)} />
           </div>
           <div>
-            <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>Target BHK / Bedrooms</label>
+            <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>
+              {isK12Mode ? 'O2i Solution Tracks' : (isDroneMode ? 'Drone Solution Tracks' : 'Target BHK / Bedrooms')}
+            </label>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {BHK_OPTIONS.map((b) => {
-                const active = selectedBhks.includes(b);
+              {(isK12Mode ? K12_OPTIONS : (isDroneMode ? DRONE_OPTIONS : BHK_OPTIONS.map((b) => ({ id: b, label: b })))).map((opt) => {
+                const active = selectedBhks.includes(opt.id);
                 return (
                   <button
-                    key={b}
+                    key={opt.id}
                     type="button"
-                    onClick={() => toggleBhkChip(b)}
+                    onClick={() => toggleBhkChip(opt.id)}
                     style={{
                       padding: '5px 10px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, cursor: 'pointer',
                       border: active ? 'none' : '1px solid var(--border-default)',
@@ -500,14 +661,14 @@ export const LeadScraperPage = () => {
                       color: active ? '#fff' : 'var(--text-secondary)',
                     }}
                   >
-                    {b}
+                    {opt.label}
                   </button>
                 );
               })}
             </div>
           </div>
           <div>
-            <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)' }}>Buyer / Renter</label>
+            <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)' }}>{(isK12Mode || isDroneMode) ? 'Client Segment' : 'Buyer / Renter'}</label>
             <select
               className="input"
               value={intentType}
@@ -518,13 +679,31 @@ export const LeadScraperPage = () => {
                 loadResultsOnly(bhkFilter, next, searchQ, sortBy);
               }}
             >
-              <option value="ALL">Buy &amp; Rent</option>
-              <option value="RENT">Rent Only</option>
-              <option value="BUY">Buy Only</option>
+              {isK12Mode ? (
+                <>
+                  <option value="ALL">Schools &amp; Partners</option>
+                  <option value="SCHOOL">Schools / Principals Only</option>
+                  <option value="PARTNER">Chains / Tenders Only</option>
+                </>
+              ) : isDroneMode ? (
+                <>
+                  <option value="ALL">Buyers &amp; Tenders</option>
+                  <option value="ENTERPRISE">Enterprise Buyers Only</option>
+                  <option value="TENDER">Tenders / RFPs Only</option>
+                </>
+              ) : (
+                <>
+                  <option value="ALL">Buy &amp; Rent</option>
+                  <option value="RENT">Rent Only</option>
+                  <option value="BUY">Buy Only</option>
+                </>
+              )}
             </select>
           </div>
           <div>
-            <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)' }}>Toronto Communities (Reddit)</label>
+            <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)' }}>
+              {isK12Mode ? 'EdTech Communities (Reddit)' : (isDroneMode ? 'UAV & Drone Communities (Reddit)' : 'Toronto Communities (Reddit)')}
+            </label>
             <input className="input" value={subreddits} onChange={(e) => setSubreddits(e.target.value)} />
           </div>
         </div>
@@ -539,25 +718,43 @@ export const LeadScraperPage = () => {
       {/* Filter & Sort Bar */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-          {['ALL', '1BHK', '2BHK', '3BHK', 'STUDIO'].map((b) => (
+          {(isK12Mode
+            ? [{ id: 'ALL', label: 'All Solutions' }, ...K12_OPTIONS]
+            : (isDroneMode
+              ? [{ id: 'ALL', label: 'All UAV Tracks' }, ...DRONE_OPTIONS]
+              : ['ALL', '1BHK', '2BHK', '3BHK', 'STUDIO'].map((b) => ({ id: b, label: b === 'ALL' ? 'All BHK' : b })))
+          ).map((b) => (
             <button
-              key={b}
+              key={b.id}
               type="button"
-              className={`btn btn-xs ${bhkFilter === b ? 'btn-solid' : 'btn-ghost'}`}
-              style={bhkFilter === b ? { background: '#2563eb', color: '#fff', border: 'none' } : undefined}
-              onClick={() => { setBhkFilter(b); loadResultsOnly(b, intentFilter, searchQ, sortBy); }}
+              className={`btn btn-xs ${bhkFilter === b.id ? 'btn-solid' : 'btn-ghost'}`}
+              style={bhkFilter === b.id ? { background: '#2563eb', color: '#fff', border: 'none' } : undefined}
+              onClick={() => { setBhkFilter(b.id); loadResultsOnly(b.id, intentFilter, searchQ, sortBy); }}
             >
-              {b === 'ALL' ? 'All BHK' : b}
+              {b.label}
             </button>
           ))}
 
           <span style={{ width: 1, height: 18, background: 'var(--border-default)', margin: '0 2px' }} />
 
-          {[
-            { id: 'ALL', label: `All (${stats.total ?? 0})`, activeBg: '#0f172a' },
-            { id: 'BUY', label: `Buy (${stats.buy ?? 0})`, activeBg: '#16a34a' },
-            { id: 'RENT', label: `Rent (${stats.rent ?? 0})`, activeBg: '#7c3aed' },
-          ].map((opt) => (
+          {(isK12Mode
+            ? [
+                { id: 'ALL', label: `All (${stats.total ?? 0})`, activeBg: '#0f172a' },
+                { id: 'SCHOOL', label: `Schools (${stats.schools ?? 0})`, activeBg: '#16a34a' },
+                { id: 'PARTNER', label: `Chains / Tenders (${stats.partners ?? 0})`, activeBg: '#7c3aed' },
+              ]
+            : isDroneMode
+            ? [
+                { id: 'ALL', label: `All (${stats.total ?? 0})`, activeBg: '#0f172a' },
+                { id: 'ENTERPRISE', label: `Enterprise Buyers (${stats.enterpriseBuyers ?? 0})`, activeBg: '#16a34a' },
+                { id: 'TENDER', label: `Tenders / RFPs (${stats.tenders ?? 0})`, activeBg: '#7c3aed' },
+              ]
+            : [
+                { id: 'ALL', label: `All (${stats.total ?? 0})`, activeBg: '#0f172a' },
+                { id: 'BUY', label: `Buy (${stats.buy ?? 0})`, activeBg: '#16a34a' },
+                { id: 'RENT', label: `Rent (${stats.rent ?? 0})`, activeBg: '#7c3aed' },
+              ]
+          ).map((opt) => (
             <button
               key={opt.id}
               type="button"
@@ -573,14 +770,28 @@ export const LeadScraperPage = () => {
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <select
             className="input"
-            style={{ width: 155, padding: '4px 8px', fontSize: 12, height: 30 }}
+            style={{ width: 165, padding: '4px 8px', fontSize: 12, height: 30 }}
             value={sortBy}
             onChange={(e) => { setSortBy(e.target.value); loadResultsOnly(bhkFilter, intentFilter, searchQ, e.target.value); }}
             title="Sort scraped leads"
           >
             <option value="NEWEST">Sort: Newest</option>
-            <option value="BUY_FIRST">Sort: Buy First</option>
-            <option value="RENT_FIRST">Sort: Rent First</option>
+            {isK12Mode ? (
+              <>
+                <option value="SCHOOL_FIRST">Sort: Schools First</option>
+                <option value="PARTNER_FIRST">Sort: Chains / RFPs First</option>
+              </>
+            ) : isDroneMode ? (
+              <>
+                <option value="ENTERPRISE_FIRST">Sort: Buyers First</option>
+                <option value="TENDER_FIRST">Sort: Tenders / RFPs First</option>
+              </>
+            ) : (
+              <>
+                <option value="BUY_FIRST">Sort: Buy First</option>
+                <option value="RENT_FIRST">Sort: Rent First</option>
+              </>
+            )}
             <option value="HOT_FIRST">Sort: HOT / Urgency</option>
           </select>
           <div style={{ position: 'relative' }}>
@@ -588,7 +799,7 @@ export const LeadScraperPage = () => {
             <input
               className="input"
               style={{ paddingLeft: 28, width: 210, fontSize: 12 }}
-              placeholder="Filter area, budget, name..."
+              placeholder={isK12Mode ? 'Filter school, city, lab...' : (isDroneMode ? 'Filter drone track, company, region...' : 'Filter area, budget, name...')}
               value={searchQ}
               onChange={(e) => { setSearchQ(e.target.value); loadResultsOnly(bhkFilter, intentFilter, e.target.value, sortBy); }}
             />
@@ -601,23 +812,29 @@ export const LeadScraperPage = () => {
 
       {/* Results List */}
       {loading ? (
-        <div className="card" style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>Loading Toronto prospects...</div>
+        <div className="card" style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>
+          {isK12Mode ? 'Loading K-12 AR/VR client prospects...' : (isDroneMode ? 'Loading O2i-Drone UAV prospects...' : 'Loading Toronto prospects...')}
+        </div>
       ) : processedItems.length === 0 ? (
         <div className="card" style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>
           <Radar size={32} style={{ opacity: 0.45, marginBottom: 8 }} />
           <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 6 }}>No Matching Prospects</div>
           <div style={{ fontSize: 13 }}>
             {items.length === 0
-              ? <>Click <strong>Scan Toronto Leads Now</strong> above to pull live Buy &amp; Rent seekers from Reddit, Facebook, RedFlagDeals, UrbanToronto, X &amp; Kijiji.</>
-              : 'No prospects match the active Buy/Rent, BHK, or search filter. Try resetting filters above.'}
+              ? (isK12Mode
+                ? <>Click <strong>Scan K12 Clients Now</strong> above to discover CBSE/ICSE/IB schools, principals &amp; tenders matching <strong>o2i.tech</strong> AR/VR &amp; STEM Labs.</>
+                : (isDroneMode
+                  ? <>Click <strong>Scan Drone Clients Now</strong> above to discover enterprise UAV buyers, LiDAR survey leads, inspection companies &amp; drone tenders.</>
+                  : <>Click <strong>Scan Toronto Leads Now</strong> above to pull live Buy &amp; Rent seekers from Reddit, Facebook, RedFlagDeals, UrbanToronto, X &amp; Kijiji.</>))
+              : 'No prospects match the active filters. Try resetting filters above.'}
           </div>
         </div>
       ) : (
         <>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(400px, 1fr))', gap: 14 }}>
             {paginatedItems.map((item) => {
-            const currentDraft = draftsById[item.id] ?? buildDefaultDraft(item);
-            const target = getPlatformTarget(item, currentDraft);
+            const currentDraft = draftsById[item.id] ?? buildDefaultDraft(item, scraperMode);
+            const target = getPlatformTarget(item, currentDraft, scraperMode);
             return (
               <div key={item.id} className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 10, borderTop: `3px solid ${item.status === 'HOT' ? '#ea580c' : target.color}` }}>
                 <div>
@@ -679,7 +896,7 @@ export const LeadScraperPage = () => {
                     )}
                     {item.contactEmail && (
                       <a
-                        href={`mailto:${item.contactEmail}?subject=${encodeURIComponent(`RE/MAX Toronto · ${item.bhkType}`)}&body=${encodeURIComponent(currentDraft)}`}
+                        href={`mailto:${item.contactEmail}?subject=${encodeURIComponent(isK12Mode ? `O2i K12 AR/VR & STEM Lab Proposal · ${item.bhkType}` : (isDroneMode ? `O2i-Drone Autonomous UAV Solutions · ${item.bhkType}` : `RE/MAX Toronto · ${item.bhkType}`))}&body=${encodeURIComponent(currentDraft)}`}
                         style={{ padding: '3px 8px', borderRadius: 6, background: 'rgba(124,58,237,0.12)', color: '#7c3aed', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}
                       >
                         <Mail size={11} /> {item.contactEmail}

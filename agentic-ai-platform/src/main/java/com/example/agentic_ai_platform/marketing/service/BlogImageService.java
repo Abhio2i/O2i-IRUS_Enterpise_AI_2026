@@ -1,6 +1,7 @@
 package com.example.agentic_ai_platform.marketing.service;
 
 import com.example.agentic_ai_platform.marketing.entity.MarketingBlogPost;
+import com.example.agentic_ai_platform.marketing.serviceimpl.GroqContentGenerator;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -14,8 +15,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
@@ -34,6 +37,7 @@ public class BlogImageService {
     private static final String GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models/";
 
     private final TenantMailService tenantMailService;
+    private final GroqContentGenerator groq;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
     private final String publicBaseUrl;
@@ -42,7 +46,17 @@ public class BlogImageService {
             TenantMailService tenantMailService,
             ObjectMapper objectMapper,
             @Value("${app.marketing.tracking.base-url:http://localhost:9095}") String publicBaseUrl) {
+        this(tenantMailService, null, objectMapper, publicBaseUrl);
+    }
+
+    @Autowired
+    public BlogImageService(
+            TenantMailService tenantMailService,
+            GroqContentGenerator groq,
+            ObjectMapper objectMapper,
+            @Value("${app.marketing.tracking.base-url:http://localhost:9095}") String publicBaseUrl) {
         this.tenantMailService = tenantMailService;
+        this.groq = groq;
         this.objectMapper = objectMapper;
         this.publicBaseUrl = publicBaseUrl != null ? publicBaseUrl.replaceAll("/+$", "") : "http://localhost:9095";
         this.httpClient = HttpClient.newBuilder()
@@ -57,32 +71,59 @@ public class BlogImageService {
         return publicBaseUrl + "/api/public/blogs/" + slug + "/cover";
     }
 
+    public String buildVersionedCoverUrl(String slug, long version) {
+        return buildCoverUrl(slug) + "?v=" + version;
+    }
+
     /**
-     * Generates a cover image tailored to the blog post, stores binary/mime in the entity,
-     * sets coverImageUrl, and embeds the hero figure directly inside htmlContent.
+     * Generates a cover image strictly grounded in what is written inside the blog post,
+     * stores binary/mime in the entity, sets a cache-busted coverImageUrl, and embeds it in htmlContent.
      */
     public void generateAndAttachCover(MarketingBlogPost post, UUID tenantId, String requestedPrompt) {
         if (post == null) return;
 
-        String visualPrompt = buildVisualPrompt(post.getTitle(), post.getTags(), requestedPrompt);
+        String visualPrompt = deriveVisualPromptFromBlog(post, requestedPrompt);
         post.setCoverImagePrompt(visualPrompt);
 
+        int seed = ThreadLocalRandom.current().nextInt(100_000, 9_999_999);
         GeneratedImage img = tryGeminiImage(tenantId, visualPrompt);
         if (img == null) {
-            img = tryPollinationsImage(visualPrompt, Math.abs(post.getSlug().hashCode()));
+            img = tryPollinationsImage(visualPrompt, seed);
         }
         if (img == null) {
-            img = renderEditorialSvgCover(post.getTitle(), post.getTags(), visualPrompt);
+            img = renderEditorialSvgCover(post.getTitle(), post.getTags(), visualPrompt, seed);
         }
 
-        post.setCoverImageData(img.bytes());
-        post.setCoverImageMime(img.mime());
+        attachImageBytes(post, img.bytes(), img.mime());
+        log.info("Attached {} cover image ({}, {} bytes, seed={}) for blog slug '{}'",
+                img.provider(), img.mime(), img.bytes().length, seed, post.getSlug());
+    }
 
-        String coverUrl = buildCoverUrl(post.getSlug());
-        post.setCoverImageUrl(coverUrl);
-        post.setHtmlContent(embedCoverInHtml(post.getHtmlContent(), coverUrl, post.getTitle()));
-        log.info("Attached {} cover image ({}, {} bytes) for blog slug '{}'",
-                img.provider(), img.mime(), img.bytes().length, post.getSlug());
+    /**
+     * Saves a user-uploaded custom cover image directly into the blog post and updates its embedded hero figure.
+     */
+    public void attachCustomCover(MarketingBlogPost post, byte[] imageBytes, String mimeType, String labelPrompt) {
+        if (post == null || imageBytes == null || imageBytes.length == 0) {
+            throw new IllegalArgumentException("Uploaded cover image cannot be empty");
+        }
+        String safeMime = (mimeType != null && mimeType.toLowerCase(Locale.ROOT).startsWith("image/"))
+                ? mimeType.toLowerCase(Locale.ROOT)
+                : "image/png";
+        if (labelPrompt != null && !labelPrompt.isBlank()) {
+            post.setCoverImagePrompt(labelPrompt.trim());
+        } else {
+            post.setCoverImagePrompt("Custom uploaded cover image");
+        }
+        attachImageBytes(post, imageBytes, safeMime);
+    }
+
+    private void attachImageBytes(MarketingBlogPost post, byte[] bytes, String mime) {
+        post.setCoverImageData(bytes);
+        post.setCoverImageMime(mime);
+        long version = System.currentTimeMillis();
+        String versionedUrl = buildVersionedCoverUrl(post.getSlug(), version);
+        post.setCoverImageUrl(versionedUrl);
+        post.setHtmlContent(embedCoverInHtml(post.getHtmlContent(), versionedUrl, post.getTitle()));
     }
 
     public String embedCoverInHtml(String htmlContent, String coverUrl, String title) {
@@ -164,7 +205,7 @@ public class BlogImageService {
         return null;
     }
 
-    private GeneratedImage renderEditorialSvgCover(String title, String tags, String prompt) {
+    private GeneratedImage renderEditorialSvgCover(String title, String tags, String prompt, int seed) {
         String safeTitle = title != null && !title.isBlank() ? title.trim() : "Editorial Insights";
         String combined = (safeTitle + " " + (tags != null ? tags : "") + " " + (prompt != null ? prompt : "")).toLowerCase(Locale.ROOT);
 
@@ -189,10 +230,18 @@ public class BlogImageService {
             c2 = "#0f766e";
             accent = "#34d399";
             motif = buildHealthMotifSvg();
-        } else if (combined.contains("k12") || combined.contains("vr") || combined.contains("ar") || combined.contains("education") || combined.contains("learning")) {
+        } else if (combined.contains("k12") || combined.contains("vr") || combined.contains("ar") || combined.contains("education") || combined.contains("learning") || combined.contains("school")) {
             c1 = "#312e81";
             c2 = "#6d28d9";
             accent = "#22d3ee";
+        } else if (Math.abs(seed) % 3 == 1) {
+            c1 = "#0f172a";
+            c2 = "#0369a1";
+            accent = "#38bdf8";
+        } else if (Math.abs(seed) % 3 == 2) {
+            c1 = "#1e1b4b";
+            c2 = "#be185d";
+            accent = "#f472b6";
         }
 
         List<String> lines = wrapLines(safeTitle, 32, 3);
@@ -224,12 +273,12 @@ public class BlogImageService {
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
                   <defs>
                     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-                      <stop offset="0%" stop-color="%s"/>
-                      <stop offset="100%" stop-color="%s"/>
+                      <stop offset="0%%" stop-color="%s"/>
+                      <stop offset="100%%" stop-color="%s"/>
                     </linearGradient>
                     <radialGradient id="glow" cx="0.8" cy="0.3" r="0.6">
-                      <stop offset="0%" stop-color="%s" stop-opacity="0.38"/>
-                      <stop offset="100%" stop-color="%s" stop-opacity="0"/>
+                      <stop offset="0%%" stop-color="%s" stop-opacity="0.38"/>
+                      <stop offset="100%%" stop-color="%s" stop-opacity="0"/>
                     </radialGradient>
                   </defs>
                   <rect width="1200" height="630" fill="url(#bg)"/>
@@ -301,13 +350,61 @@ public class BlogImageService {
                 """;
     }
 
+    private String deriveVisualPromptFromBlog(MarketingBlogPost post, String requestedPrompt) {
+        if (requestedPrompt != null && !requestedPrompt.isBlank()) {
+            String clean = requestedPrompt.replaceAll("\\s+", " ").trim();
+            return clean.toLowerCase(Locale.ROOT).contains("no text") ? clean : (clean + ", modern editorial photography, clean composition, no text overlay");
+        }
+
+        String title = post.getTitle() != null ? post.getTitle().trim() : "Editorial Article";
+        String meta = post.getMetaDescription() != null ? post.getMetaDescription().trim() : "";
+        String tags = post.getTags() != null ? post.getTags().trim() : "";
+        String writtenBody = stripHtmlForPrompt(post.getHtmlContent());
+        String bodyExcerpt = writtenBody.length() > 900 ? writtenBody.substring(0, 900) : writtenBody;
+
+        if (groq != null && !bodyExcerpt.isBlank()) {
+            try {
+                String sys = "You are an editorial art director. Read the written blog title, summary, and article text below, "
+                        + "then describe ONE specific, photorealistic or sleek 3D widescreen hero cover scene (18-28 words) that visually represents "
+                        + "what the article is actually about. Avoid generic abstract blobs; show real subjects/environments mentioned in the blog. "
+                        + "Strictly zero text, letters, logos, or watermarks in the image. "
+                        + "Return ONLY JSON: {\"prompt\": \"...\"}.";
+                String usr = "Title: " + title + "\nSummary: " + meta + "\nTags: " + tags + "\nWritten Article:\n" + bodyExcerpt;
+                JsonNode res = groq.generateStructuredJson(sys, usr);
+                String aiScene = res.path("prompt").asText("").replaceAll("\\s+", " ").trim();
+                if (aiScene.length() >= 20) {
+                    return aiScene.toLowerCase(Locale.ROOT).contains("no text") ? aiScene : (aiScene + ", cinematic editorial photography, zero text");
+                }
+            } catch (Exception e) {
+                log.debug("Groq visual prompt derivation fallback: {}", e.getMessage());
+            }
+        }
+
+        return buildVisualPrompt(title, tags + (meta.isBlank() ? "" : (", " + meta)), null);
+    }
+
+    private static String stripHtmlForPrompt(String html) {
+        if (html == null || html.isBlank()) return "";
+        return html
+                .replaceFirst("(?is)^\\s*<figure\\s+class=[\"']o2i-blog-cover[\"'][^>]*>.*?</figure>\\s*", "")
+                .replaceAll("<[^>]+>", " ")
+                .replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&nbsp;", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+    }
+
     private static String buildVisualPrompt(String title, String tags, String requestedPrompt) {
         if (requestedPrompt != null && !requestedPrompt.isBlank()) {
             String clean = requestedPrompt.replaceAll("\\s+", " ").trim();
             return clean.contains("no text") ? clean : (clean + ", modern editorial photography, clean composition, no text overlay");
         }
         String topic = (title != null ? title : "Modern Business Strategy") + (tags != null && !tags.isBlank() ? (" (" + tags + ")") : "");
-        return "Clean modern editorial wide cover illustration representing " + topic
+        return "Clean modern editorial wide cover photograph representing " + topic
                 + ", natural cinematic lighting, high detail, minimalist composition, zero text or words";
     }
 
