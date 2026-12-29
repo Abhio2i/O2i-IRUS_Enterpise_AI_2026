@@ -1029,6 +1029,11 @@ public class TorontoLeadScraperService {
                     filteredOut++;
                     continue;
                 }
+
+                if (isProfileOrHomepage(rc.sourceUrl())) {
+                    filteredOut++;
+                    continue;
+                }
                 ClassifiedIntent ci = aiResults.getOrDefault(rc.externalKey(), classifyK12WithRegex(rc, region));
                 if (!ci.isSeeker()) {
                     filteredOut++;
@@ -1134,21 +1139,33 @@ public class TorontoLeadScraperService {
         String cityTerm = isCanadaGeo ? "Toronto Ontario" : geo;
 
         List<String> queries = new ArrayList<>();
+        // if (!"PARTNER".equals(intentFilter)) {
+        //     // Concise high-yield queries (no deep nested OR chains that make Google return 0 hits)
+        //     queries.add(cityTerm + " private school STEM robotics makerspace lab email contact");
+        //     queries.add(cityTerm + " school principal \"STEM\" OR \"robotics\" OR \"virtual reality\" site:linkedin.com/in");
+        //     queries.add(cityTerm + " K12 school virtual reality OR AR lab innovation makerspace");
+        //     queries.add("Mississauga Oakville Markham private school STEM robotics innovation lab contact");
+        // }
+        
+        // if (!"SCHOOL".equals(intentFilter)) {
+        //     queries.add(cityTerm + " school board EdTech STEM director site:linkedin.com/in");
+        //     queries.add("Ontario school board RFP OR tender \"STEM\" OR \"robotics\" OR \"virtual reality\" lab");
+        // }
+
+        // Intent-first queries: search posts/comments/tenders that ask for help
         if (!"PARTNER".equals(intentFilter)) {
-            // Concise high-yield queries (no deep nested OR chains that make Google return 0 hits)
-            queries.add(cityTerm + " private school STEM robotics makerspace lab email contact");
-            queries.add(cityTerm + " school principal \"STEM\" OR \"robotics\" OR \"virtual reality\" site:linkedin.com/in");
-            queries.add(cityTerm + " K12 school virtual reality OR AR lab innovation makerspace");
-            queries.add("Mississauga Oakville Markham private school STEM robotics innovation lab contact");
+            queries.add("site:linkedin.com/posts (\"looking for\" OR \"recommend\" OR \"recommendations\") (\"AR/VR\" OR \"VR lab\" OR \"STEM lab\" OR \"robotics kit\") (school OR K12 OR students) Toronto Ontario");
+            queries.add("site:reddit.com (\"looking for\" OR \"recommend\" OR \"need\" OR \"ISO\") (\"AR/VR\" OR \"VR lab\" OR \"STEM lab\" OR \"robotics kit\") (school OR classroom OR K12) Toronto OR Ontario OR Canada");
         }
         if (!"SCHOOL".equals(intentFilter)) {
-            queries.add(cityTerm + " school board EdTech STEM director site:linkedin.com/in");
-            queries.add("Ontario school board RFP OR tender \"STEM\" OR \"robotics\" OR \"virtual reality\" lab");
+            queries.add("Ontario school board RFP OR tender \"STEM lab\" OR \"robotics lab\" OR \"virtual reality\" 2026");
+            queries.add("site:canadabuys.canada.ca OR site:bidsandtenders.ca OR site:ontario.ca (\"STEM lab\" OR \"AR/VR\" OR \"robotics\") school tender");
         }
         if (hasText(customKeywords)) {
             String firstKw = customKeywords.split(",")[0].trim();
             if (!firstKw.isBlank()) {
-                queries.add(cityTerm + " " + firstKw + " school");
+                // queries.add(cityTerm + " " + firstKw + " school");
+                queries.add(cityTerm + " (\"looking for\" OR \"recommend\" OR \"need\" OR \"RFP\") " + firstKw);
             }
         }
 
@@ -1182,6 +1199,7 @@ public class TorontoLeadScraperService {
                     if (link.isBlank() || title.isBlank() || isJunkK12Url(link)) continue;
                     String platform = detectK12PlatformLabel(link);
                     String author = extractK12AuthorName(link, title);
+                    if (isProfileOrHomepage(link)) continue;
                     bucketHits.add(new RawCandidate(
                             "k12web:" + Integer.toHexString(link.hashCode()),
                             platform,
@@ -1209,7 +1227,10 @@ public class TorontoLeadScraperService {
     private List<RawCandidate> fetchK12RedditGlobalSearch(String cityTerm) {
         List<RawCandidate> out = new ArrayList<>();
         try {
-            String query = "(\"virtual reality\" OR \"AR VR\" OR \"STEM lab\" OR \"robotics lab\" OR makerspace) (school OR classroom OR K12 OR principal OR teacher)";
+            // String query = "(\"virtual reality\" OR \"AR VR\" OR \"STEM lab\" OR \"robotics lab\" OR makerspace) (school OR classroom OR K12 OR principal OR teacher)";
+            String query = "(\"looking for\" OR \"recommend\" OR \"need\" OR \"ISO\") "
+                        + "(\"virtual reality\" OR \"AR/VR\" OR \"STEM lab\" OR \"robotics lab\" OR makerspace) "
+                        + "(school OR classroom OR K12 OR principal OR teacher)";
             String url = "https://www.reddit.com/search.json?q=" + enc(query) + "&sort=new&t=year&limit=20";
             HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                     .timeout(Duration.ofSeconds(15))
@@ -1246,7 +1267,10 @@ public class TorontoLeadScraperService {
     private List<RawCandidate> fetchK12RedditPosts(String subreddit) {
         List<RawCandidate> out = new ArrayList<>();
         try {
-            String query = "AR OR VR OR \"virtual reality\" OR robotics OR STEM OR makerspace";
+            // String query = "AR OR VR OR \"virtual reality\" OR robotics OR STEM OR makerspace";
+            String query = "(\"looking for\" OR \"recommend\" OR \"need\" OR \"ISO\" OR \"anyone know\") "
+                        + "(\"VR lab\" OR \"AR/VR\" OR \"STEM lab\" OR \"robotics kit\" OR \"virtual lab\") "
+                        + "(school OR classroom OR K12 OR teacher)";
             String url = "https://www.reddit.com/r/" + enc(subreddit)
                     + "/search.json?q=" + enc(query)
                     + "&restrict_sr=1&sort=new&t=year&limit=20";
@@ -1285,16 +1309,28 @@ public class TorontoLeadScraperService {
 
     private Map<String, ClassifiedIntent> classifyK12BatchWithGroq(List<RawCandidate> batch, String region, String o2iProfile) {
         Map<String, ClassifiedIntent> out = new LinkedHashMap<>();
-        String sys = "You are a B2B EdTech Lead Qualifier for O2i (Oxygen to Innovation — https://o2i.tech/). "
-                + "Company Profile: " + o2iProfile + "\n"
-                + "For each web/social result, decide if it represents a genuine K-12 client opportunity for O2i K12 AR/VR: "
-                + "e.g., CBSE/ICSE/IB/International Schools, School Principals/Directors/Coordinators, School Groups/Trusts, EdTech Procurement/Tenders/RFPs, or educators looking for AR/VR Labs, STEM Robotics Labs, VR Curriculum, or Atal Tinkering / NEP 2020 Labs. "
-                + "Mark isSeeker=false ONLY for unrelated consumer VR gaming, competitor ads selling kits without school context, or spam/irrelevant articles. "
-                + "Extract exact School/Principal name, phone number, or email if present in text (NEVER invent phone numbers or emails; leave empty if absent). "
-                + "Classify segment into one of: AR_VR_LAB, STEM_ROBOTICS, VR_CURRICULUM, ATL_NEP_LAB, OTHER. "
-                + "Classify clientType into: SCHOOL (individual school/principal/educator) or PARTNER (school chain/group/distributor/RFP tender). "
-                + "Write a warm, tailored 2-sentence `outreachDraft` introducing O2i (o2i.tech) K-12 AR/VR & STEM Labs for their school/team. "
-                + "Return ONLY JSON: {\"items\": [{\"key\": \"...\", \"isSeeker\": true/false, \"contactName\": \"school or decision maker name\", \"phone\": \"\", \"email\": \"\", \"segment\": \"AR_VR_LAB\"|\"STEM_ROBOTICS\"|\"VR_CURRICULUM\"|\"ATL_NEP_LAB\"|\"OTHER\", \"clientType\": \"SCHOOL\"|\"PARTNER\", \"area\": \"city/state\", \"budget\": \"est budget if mentioned\", \"urgencyScore\": 0-100, \"summary\": \"1-sentence K12 opportunity\", \"outreachDraft\": \"...\"}]}.";
+        // String sys = "You are a B2B EdTech Lead Qualifier for O2i (Oxygen to Innovation — https://o2i.tech/). "
+        //         + "Company Profile: " + o2iProfile + "\n"
+        //         + "For each web/social result, decide if it represents a genuine K-12 client opportunity for O2i K12 AR/VR: "
+        //         + "e.g., CBSE/ICSE/IB/International Schools, School Principals/Directors/Coordinators, School Groups/Trusts, EdTech Procurement/Tenders/RFPs, or educators looking for AR/VR Labs, STEM Robotics Labs, VR Curriculum, or Atal Tinkering / NEP 2020 Labs. "
+        //         + "Mark isSeeker=false ONLY for unrelated consumer VR gaming, competitor ads selling kits without school context, or spam/irrelevant articles. "
+        //         + "Extract exact School/Principal name, phone number, or email if present in text (NEVER invent phone numbers or emails; leave empty if absent). "
+        //         + "Classify segment into one of: AR_VR_LAB, STEM_ROBOTICS, VR_CURRICULUM, ATL_NEP_LAB, OTHER. "
+        //         + "Classify clientType into: SCHOOL (individual school/principal/educator) or PARTNER (school chain/group/distributor/RFP tender). "
+        //         + "Write a warm, tailored 2-sentence `outreachDraft` introducing O2i (o2i.tech) K-12 AR/VR & STEM Labs for their school/team. "
+        //         + "Return ONLY JSON: {\"items\": [{\"key\": \"...\", \"isSeeker\": true/false, \"contactName\": \"school or decision maker name\", \"phone\": \"\", \"email\": \"\", \"segment\": \"AR_VR_LAB\"|\"STEM_ROBOTICS\"|\"VR_CURRICULUM\"|\"ATL_NEP_LAB\"|\"OTHER\", \"clientType\": \"SCHOOL\"|\"PARTNER\", \"area\": \"city/state\", \"budget\": \"est budget if mentioned\", \"urgencyScore\": 0-100, \"summary\": \"1-sentence K12 opportunity\", \"outreachDraft\": \"...\"}]}.";
+        String sys = "You are a B2B EdTech Intent Qualifier for O2i (Oxygen to Innovation — https://o2i.tech/). "
+                    + "Company Profile: " + o2iProfile + "\n"
+                    + "For each result, decide ONLY ONE THING: is the author ACTIVELY ASKING for a solution, recommendation, vendor, quote, or RFP? "
+                    + "Active ask signals: 'looking for', 'recommend', 'need', 'ISO', 'anyone know', 'suggestions', 'inviting bids', 'RFP', 'tender', 'quote', 'vendor'. "
+                    + "Product context signals: AR/VR lab, VR lab, STEM lab, robotics kit, makerspace, virtual science lab, ATL / NEP 2020 lab, VR curriculum, school science lab. "
+                    + "Mark isSeeker=true ONLY when BOTH an active ask AND a product context are present. "
+                    + "Mark isSeeker=false if the result is just a school website, LinkedIn profile, directory page, news article, competitor ad, or a post that merely mentions STEM/AR/VR without asking. "
+                    + "Extract exact School/Principal name, phone, or email if present (NEVER invent). "
+                    + "Segment: AR_VR_LAB | STEM_ROBOTICS | VR_CURRICULUM | ATL_NEP_LAB | OTHER. "
+                    + "Client type: SCHOOL | PARTNER. "
+                    + "Write a 2-sentence outreach draft that references the SPECIFIC ask in the post. "
+                    + "Return ONLY JSON: {\"items\":[{\"key\":\"...\",\"isSeeker\":true/false,\"contactName\":\"\",\"phone\":\"\",\"email\":\"\",\"segment\":\"\",\"clientType\":\"\",\"area\":\"\",\"budget\":\"\",\"urgencyScore\":0-100,\"summary\":\"1-sentence ask\",\"outreachDraft\":\"\"}]}.";
 
         for (int start = 0; start < batch.size(); start += 15) {
             List<RawCandidate> chunk = batch.subList(start, Math.min(start + 15, batch.size()));
@@ -1317,7 +1353,8 @@ public class TorontoLeadScraperService {
                         String key = it.path("key").asText("");
                         if (key.isBlank()) continue;
                         out.put(key, new ClassifiedIntent(
-                                it.path("isSeeker").asBoolean(true),
+                                // it.path("isSeeker").asBoolean(true),
+                                it.path("isSeeker").asBoolean(false),
                                 it.path("contactName").asText("").trim(),
                                 it.path("phone").asText("").trim(),
                                 it.path("email").asText("").trim(),
@@ -1325,7 +1362,8 @@ public class TorontoLeadScraperService {
                                 normalizeK12Intent(it.path("clientType").asText("SCHOOL")),
                                 it.path("area").asText(region),
                                 it.path("budget").asText(""),
-                                Math.max(15, Math.min(100, it.path("urgencyScore").asInt(72))),
+                                // Math.max(15, Math.min(100, it.path("urgencyScore").asInt(72))),
+                                Math.max(15, Math.min(100, it.path("urgencyScore").asInt(25))),
                                 it.path("summary").asText(""),
                                 it.path("outreachDraft").asText("").trim()
                         ));
@@ -1339,17 +1377,30 @@ public class TorontoLeadScraperService {
     }
 
     private ClassifiedIntent classifyK12WithRegex(RawCandidate rc, String region) {
+
+        if (isProfileOrHomepage(rc.sourceUrl())) {
+            return new ClassifiedIntent(false, "", "", "", "OTHER", "SCHOOL", region, "", 10, "", "");
+        }
+
         String cleanText = stripUrls(rc.title() + " " + rc.text());
         String lower = cleanText.toLowerCase(Locale.ROOT);
-        boolean isClient = !looksLikeRealEstateNoise(lower) && (
-                lower.contains("school") || lower.contains("principal") || lower.contains("k12")
-                || lower.contains("k-12") || lower.contains("academy") || lower.contains("collegiate")
-                || lower.contains("montessori") || lower.contains("cbse") || lower.contains("icse")
-                || lower.contains("atal tinkering") || lower.contains("stem") || lower.contains("robotics")
-                || lower.contains("makerspace") || lower.contains("classroom") || lower.contains("virtual reality")
-                || lower.contains("edtech") || lower.contains("curriculum") || lower.contains("board")
-                || lower.contains("tender") || lower.contains("rfp")
-        );
+        // boolean isClient = !looksLikeRealEstateNoise(lower) && (
+        //         lower.contains("school") || lower.contains("principal") || lower.contains("k12")
+        //         || lower.contains("k-12") || lower.contains("academy") || lower.contains("collegiate")
+        //         || lower.contains("montessori") || lower.contains("cbse") || lower.contains("icse")
+        //         || lower.contains("atal tinkering") || lower.contains("stem") || lower.contains("robotics")
+        //         || lower.contains("makerspace") || lower.contains("classroom") || lower.contains("virtual reality")
+        //         || lower.contains("edtech") || lower.contains("curriculum") || lower.contains("board")
+        //         || lower.contains("tender") || lower.contains("rfp")
+        // );
+
+        boolean intentSignal = lower.contains("looking for") || lower.contains("recommend") 
+            || lower.contains("need ") || lower.contains("iso ") || lower.contains("inviting bids") 
+            || lower.contains("rfp") || lower.contains("tender") || lower.contains("quote")
+            || lower.contains("anyone know") || lower.contains("suggestions");
+        boolean productSignal = lower.contains("ar") || lower.contains("vr") || lower.contains("stem") 
+            || lower.contains("robotics") || lower.contains("makerspace") || lower.contains("virtual lab");
+        boolean isClient = intentSignal && productSignal && !looksLikeRealEstateNoise(lower);
 
         String segment = "AR_VR_LAB";
         if (lower.contains("atal") || lower.contains("tinkering") || lower.contains("nep") || lower.contains("makerspace")) segment = "ATL_NEP_LAB";
@@ -1367,7 +1418,19 @@ public class TorontoLeadScraperService {
         String name = resolveK12ClientName("", rc.authorName(), rc.title());
         String area = extractK12RegionNeedle(region);
         String budget = extractFirst(BUDGET_RX, cleanText);
-        int score = isClient ? (!email.isBlank() || !phone.isBlank() || isPartner ? 82 : 68) : 25;
+        // int score = isClient ? (!email.isBlank() || !phone.isBlank() || isPartner ? 82 : 68) : 25;
+
+        int score = 25;
+        if (!isClient) {
+            score = 10;
+        } else {
+            if (lower.contains("looking for") || lower.contains("need ") || lower.contains("iso ")) score += 35;
+            if (lower.contains("recommend") || lower.contains("suggestions")) score += 25;
+            if (lower.contains("rfp") || lower.contains("tender") || lower.contains("inviting bids")) score += 45;
+            if (!email.isBlank() || !phone.isBlank()) score += 10;
+            if (rc.postedAt() != null && rc.postedAt().isAfter(Instant.now().minus(30, java.time.temporal.ChronoUnit.DAYS))) score += 15;
+            score = Math.min(100, score);
+        }
         String draft = buildK12FallbackOutreachDraft(name, segment, clientType, area, rc.title());
         return new ClassifiedIntent(isClient, name, phone, email, segment, clientType, area, budget, score, snippet(rc.text(), 220), draft);
     }
@@ -1437,6 +1500,26 @@ public class TorontoLeadScraperService {
             return title.split(" - ")[0].trim();
         }
         return extractWebAuthorOrHost(link);
+    }
+
+
+    private static boolean isProfileOrHomepage(String url) {
+        String l = safe(url).toLowerCase(Locale.ROOT);
+        if (l.isBlank()) return true;
+        // Allow actual post/tender URLs
+        if (l.contains("/comments/") || l.contains("/posts/") || l.contains("/status/")
+                || l.contains("/permalink/") || l.contains("urbantoronto.ca/forum/threads/")
+                || l.contains("tender") || l.contains("rfp") || l.contains("procurement")
+                || l.contains("canadabuys") || l.contains("bidsandtenders")) {
+            return false;
+        }
+        // Reject profile pages, homepage-only links, directory
+        return l.contains("linkedin.com/in/")
+                || l.contains("linkedin.com/company/")
+                || l.contains("facebook.com/") && !l.contains("/posts/")
+                || l.matches("https?://[^/]+/?$")
+                || l.contains("wikipedia.")
+                || l.contains("crunchbase.");
     }
 
     private static boolean isLegacyRealEstateRow(ScrapedLead s) {
@@ -1765,7 +1848,8 @@ public class TorontoLeadScraperService {
                         String key = it.path("key").asText("");
                         if (key.isBlank()) continue;
                         out.put(key, new ClassifiedIntent(
-                                it.path("isSeeker").asBoolean(true),
+                                // it.path("isSeeker").asBoolean(true),
+                                it.path("isSeeker").asBoolean(false),
                                 it.path("contactName").asText("").trim(),
                                 it.path("phone").asText("").trim(),
                                 it.path("email").asText("").trim(),
@@ -1773,7 +1857,9 @@ public class TorontoLeadScraperService {
                                 normalizeDroneIntent(it.path("clientType").asText("ENTERPRISE")),
                                 it.path("area").asText(region),
                                 it.path("budget").asText(""),
-                                Math.max(15, Math.min(100, it.path("urgencyScore").asInt(72))),
+                                // Math.max(15, Math.min(100, it.path("urgencyScore").asInt(72))),
+                                Math.max(15, Math.min(100, it.path("urgencyScore").asInt(25))),
+
                                 it.path("summary").asText(""),
                                 it.path("outreachDraft").asText("").trim()
                         ));
