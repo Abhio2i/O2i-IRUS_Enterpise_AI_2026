@@ -1034,6 +1034,11 @@ public class TorontoLeadScraperService {
                     filteredOut++;
                     continue;
                 }
+
+                if (isNonK12Buyer(rc.sourceUrl(), rc.title() + " " + rc.text())) {
+                    filteredOut++;
+                    continue;
+                }
                 ClassifiedIntent ci = aiResults.getOrDefault(rc.externalKey(), classifyK12WithRegex(rc, region));
                 if (!ci.isSeeker()) {
                     filteredOut++;
@@ -1184,6 +1189,10 @@ public class TorontoLeadScraperService {
                         .GET()
                         .build();
                 HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+                if (resp.statusCode() == 429) {
+                    log.warn("SerpAPI quota exhausted — aborting remaining K12 queries");
+                    break;
+                }
                 if (resp.statusCode() != 200) {
                     log.warn("SerpAPI K12 HTTP {} for query [{}]", resp.statusCode(), q);
                     continue;
@@ -1320,18 +1329,23 @@ public class TorontoLeadScraperService {
         //         + "Write a warm, tailored 2-sentence `outreachDraft` introducing O2i (o2i.tech) K-12 AR/VR & STEM Labs for their school/team. "
         //         + "Return ONLY JSON: {\"items\": [{\"key\": \"...\", \"isSeeker\": true/false, \"contactName\": \"school or decision maker name\", \"phone\": \"\", \"email\": \"\", \"segment\": \"AR_VR_LAB\"|\"STEM_ROBOTICS\"|\"VR_CURRICULUM\"|\"ATL_NEP_LAB\"|\"OTHER\", \"clientType\": \"SCHOOL\"|\"PARTNER\", \"area\": \"city/state\", \"budget\": \"est budget if mentioned\", \"urgencyScore\": 0-100, \"summary\": \"1-sentence K12 opportunity\", \"outreachDraft\": \"...\"}]}.";
         String sys = "You are a B2B EdTech Intent Qualifier for O2i (Oxygen to Innovation — https://o2i.tech/). "
-                    + "Company Profile: " + o2iProfile + "\n"
-                    + "For each result, decide ONLY ONE THING: is the author ACTIVELY ASKING for a solution, recommendation, vendor, quote, or RFP? "
-                    + "Active ask signals: 'looking for', 'recommend', 'need', 'ISO', 'anyone know', 'suggestions', 'inviting bids', 'RFP', 'tender', 'quote', 'vendor'. "
-                    + "Product context signals: AR/VR lab, VR lab, STEM lab, robotics kit, makerspace, virtual science lab, ATL / NEP 2020 lab, VR curriculum, school science lab. "
-                    + "Mark isSeeker=true ONLY when BOTH an active ask AND a product context are present. "
-                    + "Mark isSeeker=false if the result is just a school website, LinkedIn profile, directory page, news article, competitor ad, or a post that merely mentions STEM/AR/VR without asking. "
-                    + "Extract exact School/Principal name, phone, or email if present (NEVER invent). "
-                    + "Segment: AR_VR_LAB | STEM_ROBOTICS | VR_CURRICULUM | ATL_NEP_LAB | OTHER. "
-                    + "Client type: SCHOOL | PARTNER. "
-                    + "Write a 2-sentence outreach draft that references the SPECIFIC ask in the post. "
-                    + "Return ONLY JSON: {\"items\":[{\"key\":\"...\",\"isSeeker\":true/false,\"contactName\":\"\",\"phone\":\"\",\"email\":\"\",\"segment\":\"\",\"clientType\":\"\",\"area\":\"\",\"budget\":\"\",\"urgencyScore\":0-100,\"summary\":\"1-sentence ask\",\"outreachDraft\":\"\"}]}.";
-
+                + "Company Profile: " + o2iProfile + "\n"
+                + "For each result, decide ONLY ONE THING: is the author ACTIVELY ASKING for a K12 / school / education solution, recommendation, vendor, quote, or RFP? "
+                + "Active ask signals: 'looking for', 'recommend', 'need', 'ISO', 'anyone know', 'suggestions', 'inviting bids', 'RFP', 'tender', 'quote', 'vendor'. "
+                + "Product context signals: AR/VR lab, VR lab, STEM lab, robotics kit, makerspace, virtual science lab, ATL / NEP 2020 lab, VR curriculum, school science lab, K12 classroom, IB / CBSE / ICSE school. "
+                + "Mark isSeeker=true ONLY when BOTH an active ask AND a product context are present AND the buyer is a K12 school, school board, school chain, educator, parent, or an education-focused partner. "
+                + "Mark isSeeker=false for ALL of the following: "
+                + "(a) competitor coding/STEM schools or tutoring services (e.g. codingchamp.in, similar ed-tech vendors); "
+                + "(b) universities, colleges, research labs, academic funding announcements (e.g. .utoronto.ca, .edu research); "
+                + "(c) non-education government tenders — defense, janitorial, medical, construction, IT — unless the tender explicitly names a K12 / school / education buyer; "
+                + "(d) school websites, LinkedIn profiles, directory pages, news articles, competitor ads; "
+                + "(e) posts that merely mention STEM / AR / VR without actively asking for a solution. "
+                + "Extract exact School/Principal name, phone, or email if present (NEVER invent). "
+                + "Segment: AR_VR_LAB | STEM_ROBOTICS | VR_CURRICULUM | ATL_NEP_LAB | OTHER. "
+                + "Client type: SCHOOL | PARTNER. "
+                + "Write a 2-sentence outreach draft that references the SPECIFIC ask in the post. "
+                + "Return ONLY JSON: {\"items\":[{\"key\":\"...\",\"isSeeker\":true/false,\"contactName\":\"\",\"phone\":\"\",\"email\":\"\",\"segment\":\"\",\"clientType\":\"\",\"area\":\"\",\"budget\":\"\",\"urgencyScore\":0-100,\"summary\":\"1-sentence ask\",\"outreachDraft\":\"\"}]}.";
+                
         for (int start = 0; start < batch.size(); start += 15) {
             List<RawCandidate> chunk = batch.subList(start, Math.min(start + 15, batch.size()));
             try {
@@ -1379,6 +1393,10 @@ public class TorontoLeadScraperService {
     private ClassifiedIntent classifyK12WithRegex(RawCandidate rc, String region) {
 
         if (isProfileOrHomepage(rc.sourceUrl())) {
+            return new ClassifiedIntent(false, "", "", "", "OTHER", "SCHOOL", region, "", 10, "", "");
+        }
+
+        if (isNonK12Buyer(rc.sourceUrl(), rc.title() + " " + rc.text())) {
             return new ClassifiedIntent(false, "", "", "", "OTHER", "SCHOOL", region, "", 10, "", "");
         }
 
@@ -1520,6 +1538,22 @@ public class TorontoLeadScraperService {
                 || l.matches("https?://[^/]+/?$")
                 || l.contains("wikipedia.")
                 || l.contains("crunchbase.");
+    }
+
+    private static boolean isNonK12Buyer(String url, String txt) {
+        String l = safe(url).toLowerCase(Locale.ROOT) + " " + safe(txt).toLowerCase(Locale.ROOT);
+        // Competitor coding/STEM schools & tutoring
+        if (l.contains("codingchamp") || l.contains("coding class") || l.contains("coding classes")
+                || l.contains("tutoring") && l.contains("coding")) return true;
+        // Universities / research / academic funding
+        if (l.contains("utoronto.ca") || l.contains("sgs.utoronto") || l.contains(".edu/")
+                || l.contains("research funding") || l.contains("geif") || l.contains("graduation education")) return true;
+        // Non-education tenders
+        if (l.contains("janitorial") || l.contains("cleaning supplies") || l.contains("custodial")) return true;
+        if ((l.contains("department of national defence") || l.contains("dnd "))
+                && !l.contains("school") && !l.contains("k12") && !l.contains("k-12") && !l.contains("education")) return true;
+        if (l.contains("medical") || l.contains("hospital") && !l.contains("school")) return true;
+        return false;
     }
 
     private static boolean isLegacyRealEstateRow(ScrapedLead s) {
@@ -1748,6 +1782,10 @@ public class TorontoLeadScraperService {
                         .GET()
                         .build();
                 HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+                if (resp.statusCode() == 429) {
+                    log.warn("SerpAPI quota exhausted — aborting remaining Drone queries");
+                    break;
+                }
                 if (resp.statusCode() != 200) {
                     log.warn("SerpAPI Drone HTTP {} for query [{}]", resp.statusCode(), q);
                     continue;
